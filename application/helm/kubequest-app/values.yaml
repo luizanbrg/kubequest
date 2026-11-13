@@ -162,3 +162,16 @@ nodeSelector: {}
 tolerations: []
 
 affinity: {}
+
+# Non-sensitive app settings, injected as environment variables (ConfigMap).
+# Passwords and keys go in a Secret, never here.
+config:
+  APP_ENV: production
+  APP_DEBUG: false
+  DB_CONNECTION: mysql
+  # Name of the MySQL Service: to update in P2-06
+  DB_HOST: mysql
+  DB_PORT: 3306
+  DB_DATABASE: app_database
+  # Send Laravel logs to stderr so Kubernetes (and Loki) can read them
+  LOG_CHANNEL: stderr
