@@ -42,6 +42,12 @@ Commands such as `kubeadm init`, `kubeadm join`, and the installation of the CNI
 
 The provisioning configuration was separated into reusable Ansible roles.
 
+All relative paths and Ansible commands below use `infrastructure/ansible/` as their working directory. From the repository root, run:
+
+```bash
+cd infrastructure/ansible
+```
+
 The resulting structure is approximately:
 
 ```text
