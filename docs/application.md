@@ -4,7 +4,8 @@
 
 ## 1. L'application
 
-- Framework : **Laravel (PHP)**, servi par Apache
+- Framework : **Laravel (PHP 7.4)**, servi par Apache
+- Conteneur : utilisateur **non-root** (`www-data`), Apache sur le port **8080**
 - Base de données : **MySQL 8.0**
 - Fonction : un compteur. Le bouton **+1** appelle `/api/counter/add` et enregistre la valeur en base.
 - Code source : `application/src/`
@@ -14,7 +15,7 @@
 | Service | Rôle | Dans Kubernetes |
 |---|---|---|
 | `traefik` | Porte d'entrée web | Remplacé par l'Ingress controller du cluster |
-| `app` | Site Laravel, port 80 | Chart Helm de l'application |
+| `app` | Site Laravel, port 8080 (80 à l'origine) | Chart Helm de l'application |
 | `db` | MySQL 8.0, données dans `/var/lib/mysql` | Chart Helm officiel + volume persistant (EFS) |
 
 ## 3. Lancer l'application en local
@@ -65,8 +66,14 @@ L'archive fournie ne contenait **aucun fichier caché** (fichiers commençant pa
 | Build en échec : `bootstrap/cache directory must be present and writable` | Dossiers vides perdus | Dossiers `bootstrap/cache` et `storage/...` recréés, avec un `.gitignore` chacun |
 | Bouton +1 : `GET /api/counter/add 404` | `public/.htaccess` absent : Apache n'envoyait pas les URL à Laravel | `.htaccess` Laravel standard recréé |
 | Doublon README / exemple de config | Variables listées dans le README | README renvoie vers `.env.example` |
+| Processus principal Apache en root | Image `php:apache` par défaut | `USER www-data` + Apache sur le port 8080 (ports < 1024 réservés à root) |
+| Droits trop larges : `www-data` pouvait modifier tout le code | `chown` + `chmod -R 755` sur tous les dossiers | `chown` limité à `storage` et `bootstrap/cache` (moindre privilège) |
 
 ## 6. Points de vigilance pour Kubernetes
+
+- **PHP 7.4 n'est plus maintenu** (fin de support fin 2022, plus de correctifs de sécurité). Non mis à jour pour ne pas casser l'app → piste d'amélioration.
+- Image : 1,07 Go sur disque / 256 Mo compressée → optimisation possible (bonus image légère).
+- Port du conteneur : **8080** → à utiliser dans le chart Helm (`containerPort`, Service, probes).
 
 - `APP_KEY` de l'archive d'origine considérée comme exposée → nouvelle clé générée.
 - Migration (`php artisan migrate`) : à lancer **une seule fois**, via un Job, avant le démarrage de l'app.
