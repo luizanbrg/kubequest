@@ -175,3 +175,6 @@ config:
   DB_DATABASE: app_database
   # Send Laravel logs to stderr so Kubernetes (and Loki) can read them
   LOG_CHANNEL: stderr
+
+# Secret created outside the chart (kubectl now, SealedSecret later): never in Git
+existingSecret: kubequest-app-secrets
