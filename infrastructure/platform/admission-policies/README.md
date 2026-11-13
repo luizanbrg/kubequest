@@ -27,6 +27,8 @@ Pour changer l'adresse du registry, modifier uniquement la variable `allowedPref
 
 ## Installer
 
+Depuis la racine du dépôt :
+
 ```bash
 kubectl apply -k infrastructure/platform/admission-policies/
 kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding
@@ -64,6 +66,8 @@ Testé le 2026-11-06 sur un cluster local kind (Kubernetes v1.37.0) : tous les c
 et les pods créés par un Deployment / un CronJob conformes sont bien acceptés.
 
 ### Tester en local avec kind
+
+Depuis la racine du dépôt (revenir à celle-ci si vous avez exécuté le `cd` de la section précédente) :
 
 ```bash
 kind create cluster --name policies

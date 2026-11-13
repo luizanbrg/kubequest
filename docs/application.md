@@ -22,6 +22,8 @@
 
 Prérequis : Docker + Docker Compose. Le port 80 doit être libre.
 
+Depuis la racine du dépôt :
+
 ```bash
 cd application/src
 cp .env.example .env          # puis remplir les valeurs vides
@@ -60,7 +62,7 @@ L'archive fournie ne contenait **aucun fichier caché** (fichiers commençant pa
 
 | Problème constaté | Cause | Correction |
 |---|---|---|
-| Secrets en clair dans `docker-compose.yml` (`APP_KEY`, mots de passe) | Valeurs écrites en dur | Remplacées par `${VARIABLE}`, lues depuis `.env` |
+| Secrets en clair dans `docker-compose.yaml` (`APP_KEY`, mots de passe) | Valeurs écrites en dur | Remplacées par `${VARIABLE}`, lues depuis `.env` |
 | Pas de modèle de `.env` | `.env.example` absent | `.env.example` créé, valeurs sensibles vides |
 | Risque de commiter `.env` et `vendor/` | `.gitignore` absent | `.gitignore` Laravel recréé |
 | Build en échec : `bootstrap/cache directory must be present and writable` | Dossiers vides perdus | Dossiers `bootstrap/cache` et `storage/...` recréés, avec un `.gitignore` chacun |
