@@ -162,3 +162,58 @@ nodeSelector: {}
 tolerations: []
 
 affinity: {}
+
+# Non-sensitive app settings, injected as environment variables (ConfigMap).
+# Passwords and keys go in a Secret, never here.
+config:
+  APP_ENV: production
+  APP_DEBUG: false
+  DB_CONNECTION: mysql
+  # MySQL Service created by the Bitnami subchart: <release>-mysql
+  DB_HOST: "{{ .Release.Name }}-mysql"
+  DB_PORT: 3306
+  DB_DATABASE: app_database
+  # Send Laravel logs to stderr so Kubernetes (and Loki) can read them
+  LOG_CHANNEL: stderr
+
+# Secret created outside the chart (kubectl now, SealedSecret later): never in Git
+existingSecret: kubequest-app-secrets
+
+# ---------------------------------------------------------------
+# MySQL database (official Bitnami chart, see Chart.yaml dependencies)
+# ---------------------------------------------------------------
+mysql:
+  enabled: true
+  architecture: standalone
+  # Required by our admission policy (04-labels)
+  commonLabels:
+    app.kubernetes.io/part-of: kubequest
+  image:
+    # Bitnami images moved to "bitnamilegacy" (multi-arch amd64/arm64)
+    # TODO: mirror to GHCR before AWS (policy 03-allowed-images)
+    registry: docker.io
+    repository: bitnamilegacy/mysql
+    tag: 8.0.37-debian-12-r2
+  auth:
+    # Must match DB_DATABASE (ConfigMap) and DB_USERNAME (app Secret)
+    database: app_database
+    username: app_user
+    # Keys: mysql-root-password, mysql-password, mysql-replication-password
+    existingSecret: kubequest-mysql-secrets
+  primary:
+    # AWS nodes are t4g.medium (2 vCPU / 4 Gi): ~8-9 Gi usable for the whole cluster
+    resources:
+      requests:
+        cpu: 100m
+        memory: 384Mi
+      limits:
+        cpu: 500m
+        memory: 768Mi
+    # Default MySQL 8.0 performance_schema alone uses ~400 Mi: disabled to fit the limit
+    extraFlags: "--performance-schema=OFF"
+    persistence:
+      enabled: true
+      # Empty = default StorageClass (local-path on k3d). P4 sets the EFS one on AWS.
+      # EFS note for P4: Bitnami MySQL runs as uid/gid 1001 (access point must allow it)
+      storageClass: ""
+      size: 2Gi
