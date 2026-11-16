@@ -82,10 +82,79 @@ L'archive fournie ne contenait **aucun fichier caché** (fichiers commençant pa
 - L'app ne stocke rien localement → plusieurs replicas possibles.
 - Le compteur sert de preuve de persistance : sa valeur doit survivre au redémarrage du pod MySQL.
 
-## 7. À venir
+## 7. Déploiement sur Kubernetes (test local k3d)
 
-- [ ] Cluster local de test (k3d)
+### Base de données : chart officiel Bitnami
+
+| Élément | Valeur | Pourquoi |
+|---|---|---|
+| Chart | `oci://registry-1.docker.io/bitnamicharts/mysql` **10.2.4** | Chart de référence pour MySQL, déclaré en dépendance du chart de l'app |
+| MySQL | **8.0.37** | Même version majeure que le docker-compose d'origine (`mysql:8.0`) |
+| Image | `bitnamilegacy/mysql:8.0.37-debian-12-r2` | Multi-arch (amd64 + arm64, nœuds AWS Graviton) |
+| Authentification | `mysql_native_password` (défaut du chart) | Identique au docker-compose |
+| Ressources | requests 100m / 384Mi, limits 500m / 768Mi | Nœuds t4g.medium (4 Go) : `performance_schema` désactivé pour tenir dans la limite |
+| Stockage | PVC 2Gi, StorageClass par défaut | `local-path` en local ; StorageClass EFS sur AWS |
+
+⚠️ **Limite connue** : depuis 2025, Bitnami ne publie plus gratuitement ses images à jour ; les anciennes
+sont archivées dans `bitnamilegacy` et **ne reçoivent plus de correctifs**. Le chart reste disponible,
+mais cette version ne sera plus mise à jour → à réévaluer (autre chart ou image maintenue).
+
+Le Service MySQL s'appelle `<release>-mysql` : `DB_HOST` est calculé dans la ConfigMap (`{{ .Release.Name }}-mysql`).
+
+### Secrets (jamais dans Git)
+
+| Secret | Clés | Utilisé par |
+|---|---|---|
+| `kubequest-app-secrets` | `APP_KEY`, `DB_USERNAME`, `DB_PASSWORD` | l'app (`envFrom`) |
+| `kubequest-mysql-secrets` | `mysql-password`, `mysql-root-password`, `mysql-replication-password` | MySQL (`auth.existingSecret`) |
+
+`mysql-password` doit être **identique** à `DB_PASSWORD`, et `auth.username` (values.yaml) à `DB_USERNAME`.
+Créés à la main en local ; SealedSecret sur le vrai cluster.
+
+### Commandes
+
+Depuis `application/helm/kubequest-app`, après avoir vérifié `kubectl config current-context` :
+
+```bash
+# 1. Télécharger le chart MySQL (crée Chart.lock, à commiter ; charts/ est ignoré)
+helm dependency update
+
+# 2. Secrets (namespace kubequest-app)
+kubectl create namespace kubequest-app
+kubectl -n kubequest-app create secret generic kubequest-app-secrets \
+  --from-literal=APP_KEY="base64:$(openssl rand -base64 32)" \
+  --from-literal=DB_USERNAME=app_user \
+  --from-literal=DB_PASSWORD="$(openssl rand -base64 24)"
+APP_PWD=$(kubectl -n kubequest-app get secret kubequest-app-secrets -o jsonpath='{.data.DB_PASSWORD}' | base64 -d)
+kubectl -n kubequest-app create secret generic kubequest-mysql-secrets \
+  --from-literal=mysql-password="$APP_PWD" \
+  --from-literal=mysql-root-password="$(openssl rand -base64 24)" \
+  --from-literal=mysql-replication-password="$(openssl rand -base64 24)"
+unset APP_PWD
+
+# 3. Installer (ou mettre à jour) l'app + MySQL
+helm upgrade --install kubequest-app . -n kubequest-app
+
+# 4. Créer les tables (une fois MySQL prêt)
+kubectl -n kubequest-app exec deploy/kubequest-app -- php artisan migrate --force
+
+# 5. Tester (le port 8080 local est pris par le load balancer k3d)
+kubectl -n kubequest-app port-forward svc/kubequest-app 8090:80
+curl -s localhost:8090/api/counter/add
+curl -s localhost:8090/api/counter/count
+```
+
+### Test de persistance (2026-11-16)
+
+Compteur à **6** → `kubectl -n kubequest-app delete pod kubequest-app-mysql-0` → pod recréé →
+compteur toujours à **6** ✅ (même PVC `data-kubequest-app-mysql-0`).
+
+## 8. À venir
+
+- [x] Cluster local de test (k3d)
 - [ ] Image dans le registry privé
-- [ ] Chart Helm de l'application
-- [ ] Base MySQL via chart officiel
+- [x] Chart Helm de l'application
+- [x] Base MySQL via chart officiel
+- [ ] Deployment : replicas, anti-affinité, probes, resources (P2-08)
+- [ ] Migrations via un Job (au lieu de `kubectl exec`)
 - [ ] Déploiement GitOps (ArgoCD)
