@@ -40,6 +40,8 @@ helm.sh/chart: {{ include "kubequest-app.chart" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
+# Required by admission policy 04-labels (P4)
+app.kubernetes.io/part-of: kubequest
 {{- end }}
 
 {{/*
