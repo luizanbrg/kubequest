@@ -126,7 +126,7 @@ flowchart LR
 ```
 
 - **Service** : l'adresse stable de l'app dans le cluster ; il répartit les visiteurs entre les pods **prêts**.
-- **2 pods de l'app** : si l'un tombe, l'autre continue de servir.
+- **2 pods de l'app**, **sur 2 nodes différents** (anti-affinité) : si un pod ou une machine tombe, l'autre continue de servir.
 - **ConfigMap / Secrets** : la configuration et les mots de passe sont **hors de l'image**.
 - **MySQL** : chart officiel Bitnami ; ses données sont sur un **volume persistant** qui survit aux redémarrages.
 
@@ -200,6 +200,7 @@ compteur toujours à **6** ✅ (même PVC `data-kubequest-app-mysql-0`).
 | Réglage | Valeur | Pourquoi |
 |---|---|---|
 | Replicas | **2** | Si un pod tombe, l'autre continue de servir |
+| Anti-affinité | `required`, `topologyKey: kubernetes.io/hostname` | Jamais 2 pods de l'app sur la même machine : l'app survit à la perte d'un **node**, pas seulement d'un pod |
 | Ressources | requests 100m / 128Mi, limits 500m / 256Mi | Réserver le nécessaire, ne jamais prendre la place des autres (nœuds de 4 Go partagés) |
 | Liveness probe | `GET /robots.txt` | « Le pod est-il vivant ? » : fichier statique servi par Apache, **sans** Laravel ni MySQL |
 | Readiness probe | `GET /` | « Le pod peut-il servir ? » : la page lit le compteur en base |
@@ -236,6 +237,7 @@ nouveau et les pods reçoivent de nouveau des visiteurs, **sans aucun redémarra
 | Coupure de MySQL | `kubectl -n kubequest-app scale statefulset kubequest-app-mysql --replicas=0` puis `=1` | Pods de l'app en `0/1` puis `1/1`, **0 restart** ✅ |
 | Test Helm | `helm test kubequest-app -n kubequest-app` | `Phase: Succeeded` ✅ |
 | Pod non conforme | `kubectl -n kubequest-app run pirate --image=nginx:1.27` | **Refusé** par `kubequest-non-root` ✅ |
+| Anti-affinité (3 nodes) | `kubectl -n kubequest-app scale deployment kubequest-app --replicas=4` | 3 pods `Running` (1 par node) + 1 pod `Pending` : `3 node(s) didn't match pod anti-affinity rules` ✅ |
 
 La policy 03 (images GHCR uniquement) n'est pas encore appliquée en local : les images de l'app
 et de MySQL seront poussées dans le registry au passage sur AWS.
@@ -278,6 +280,8 @@ Lire un `STATUS` :
 | ✅ Pods de l'app en `0/1` après un redémarrage de MySQL | MySQL met 30 à 60 s à redémarrer ; tant qu'il n'est pas prêt, `/` répond 500 | Attendre : les pods redeviennent `1/1` seuls, sans redémarrage. Vérifier que `kubequest-app-mysql-0` est bien `1/1` |
 | ✅ Refus : `ValidatingAdmissionPolicy 'kubequest-…' denied request` | La ressource ne respecte pas une règle du cluster ; le nom de la policy et le message indiquent laquelle | `non-root` → `runAsNonRoot` / `allowPrivilegeEscalation: false` · `resources` → requests + limits CPU et mémoire · `labels` → `app.kubernetes.io/name`, `instance`, `part-of: kubequest` · `readiness-probe` → readinessProbe · `allowed-images` → image du registry privé avec un tag explicite |
 | Pod bloqué : `image has non-numeric user (www-data), cannot verify user is non-root` | `runAsNonRoot: true` avec une image qui déclare un **nom** d'utilisateur | Indiquer l'uid numérique : `runAsUser: 33` (déjà fait dans `values.yaml`) |
+| ✅ Pod de l'app en `Pending` : `didn't match pod anti-affinity rules` | Chaque node a déjà un pod de l'app (anti-affinité) : il y a plus de replicas que de nodes | Normal si `replicas` > nombre de nodes. Réduire les replicas ou ajouter un node |
+| ✅ MySQL en `Pending` au redémarrage du cluster : `didn't match PersistentVolume's node affinity` | En local, le volume `local-path` est sur le disque d'**une seule** machine : MySQL ne peut démarrer que là, et attend qu'elle soit prête | Attendre que le node soit `Ready`. Sur AWS, le volume EFS est **partagé** entre les machines : le problème disparaît |
 | ✅ La ConfigMap a changé mais l'app garde les anciennes valeurs | Les variables d'environnement ne sont lues qu'au démarrage du pod | Automatique grâce à l'annotation `checksum/config` ; sinon `kubectl -n kubequest-app rollout restart deployment kubequest-app` |
 | ✅ `helm lint` : `chart directory is missing these dependencies: mysql` | Le chart MySQL n'a pas été téléchargé (`charts/` n'est pas dans Git) | `helm dependency update` dans `application/helm/kubequest-app` |
 | `ImagePullBackOff` sur l'app | Image introuvable dans le cluster (local) ou Secret `regcred` absent (registry privé) | En local : importer l'image dans k3d (`k3d image import kubequest-app:<tag> -c <cluster>`). Sur AWS : vérifier `imagePullSecrets` et le Secret `regcred` |
@@ -290,7 +294,7 @@ Lire un `STATUS` :
 - [x] Chart Helm de l'application
 - [x] Base MySQL via chart officiel
 - [x] Deployment : replicas, probes, resources, labels, non-root
-- [ ] Anti-affinité : replicas sur des nodes différents
+- [x] Anti-affinité : replicas sur des nodes différents
 - [ ] Stratégie RollingUpdate
 - [ ] Migrations via un Job (au lieu de `kubectl exec`)
 - [ ] Déploiement GitOps (ArgoCD)
