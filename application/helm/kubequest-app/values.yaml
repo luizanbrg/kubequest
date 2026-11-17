@@ -6,6 +6,18 @@
 # At least 2 replicas: the app keeps serving if one pod is down (P2-08)
 replicaCount: 2
 
+# How a new version replaces the old one (RollingUpdate = pod by pod, no downtime).
+rollingUpdate:
+  # Create 1 extra pod with the new version first...
+  maxSurge: 1
+  # ...and never remove an old pod before the new one is ready: the old version keeps serving.
+  maxUnavailable: 0
+# A new pod must stay ready for 10 s before Kubernetes trusts it and removes an old one.
+minReadySeconds: 10
+# If the new version is still not ready after 3 min, the rollout is marked as failed
+# (old pods keep serving; visible with "kubectl rollout status").
+progressDeadlineSeconds: 180
+
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
   repository: kubequest-app
