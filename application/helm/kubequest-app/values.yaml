@@ -176,6 +176,12 @@ nodeSelector: {}
 
 tolerations: []
 
+# Spread the app replicas over different nodes: if a node goes down, the other replicas keep serving.
+# "required" = Kubernetes NEVER puts 2 app pods on the same node (a pod stays Pending rather than share a node).
+podAntiAffinity:
+  enabled: true
+
+# Custom affinity rules. If set, they replace the podAntiAffinity rule above.
 affinity: {}
 
 # Non-sensitive app settings, injected as environment variables (ConfigMap).
