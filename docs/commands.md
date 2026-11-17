@@ -39,8 +39,9 @@
 | `helm upgrade --install kubequest-app . -n kubequest-app` | Installe le chart, ou le met à jour s'il est déjà installé |
 | `helm list -n kubequest-app` | Liste les applications installées par Helm |
 | `helm history kubequest-app -n kubequest-app` | Historique des déploiements (révisions) |
-| `helm rollback kubequest-app <révision> -n kubequest-app` | Revient à une révision précédente |
+| `helm rollback kubequest-app <révision> -n kubequest-app` | Revient à une révision précédente (crée une **nouvelle** révision). Préférer à `kubectl rollout undo`, qui désynchroniserait Helm |
 | `helm test kubequest-app -n kubequest-app` | Lance le pod de test : vérifie que l'app répond (`Phase: Succeeded`) |
+| `helm upgrade kubequest-app . -n kubequest-app --set <clé>=<valeur>` | Déploie en changeant **une** valeur sans modifier `values.yaml` (ex. simuler une version défaillante) |
 
 ## 3. Observer le cluster
 
@@ -67,6 +68,9 @@ Ces commandes ne modifient rien.
 | `kubectl -n kubequest-app logs <nom-du-pod>` | Ce que l'application affiche (erreurs Laravel, MySQL…) |
 | `kubectl -n kubequest-app logs <nom-du-pod> --previous` | Logs du conteneur **avant** son dernier redémarrage |
 | `kubectl -n kubequest-app get events --sort-by=.lastTimestamp` | Tout ce qui s'est passé récemment dans le namespace |
+| `kubectl -n kubequest-app logs <nom-du-pod> --tail=20` | Les 20 dernières lignes seulement (alternative à `logs -f`) |
+| `watch -n 2 kubectl -n kubequest-app logs <nom-du-pod> --tail=15` | Rafraîchit l'affichage toutes les 2 s (`Ctrl+C` pour quitter) |
+| `kubectl -n kubequest-app describe deployment kubequest-app` | État d'une mise à jour : section **Conditions** (`ProgressDeadlineExceeded` = bloquée) et Events |
 | `kubectl -n kubequest-app describe secret <nom>` | Liste les clés d'un Secret **sans afficher les valeurs** |
 
 ## 5. Agir sur le cluster
@@ -81,6 +85,7 @@ Ces commandes **modifient** le cluster.
 | `kubectl -n kubequest-app scale statefulset kubequest-app-mysql --replicas=0` | Éteint MySQL (`=1` pour le rallumer) — utilisé pour tester les probes |
 | `kubectl -n kubequest-app rollout restart deployment kubequest-app` | Recrée les pods de l'app un par un |
 | `kubectl -n kubequest-app rollout status deployment kubequest-app` | Suit l'avancement d'un déploiement jusqu'à la fin |
+| `kubectl apply -f <test.yaml>` puis `kubectl -n kubequest-app delete pod <nom>` | Lance puis supprime un pod de test temporaire (ex. pod qui appelle l'app en continu pendant une mise à jour) |
 | `kubectl -n kubequest-app delete pod <nom-du-pod>` | Supprime un pod ; Kubernetes en recrée un automatiquement |
 | `kubectl -n kubequest-app exec deploy/kubequest-app -- php artisan migrate --force` | Lance une commande dans un pod de l'app (ici : créer les tables) |
 
@@ -99,6 +104,7 @@ Ces commandes **modifient** le cluster.
 | Commande | À quoi elle sert |
 |---|---|
 | `kubectl -n kubequest-app get deployment kubequest-app -o yaml` | La configuration complète du Deployment, telle que le cluster la connaît |
+| `kubectl -n kubequest-app get deployment kubequest-app -o jsonpath='{.spec.strategy}'` | Affiche la stratégie de mise à jour (`RollingUpdate`, `maxSurge`, `maxUnavailable`) |
 | `kubectl -n kubequest-app get deployment kubequest-app -o jsonpath='{.spec.template.spec.affinity}'` | Affiche **un seul** réglage (ici l'anti-affinité ; remplacer par `.spec.replicas`, `.spec.template.spec.containers[0].resources`…) |
 | `kubectl -n kubequest-app get configmap kubequest-app-config -o yaml` | Les valeurs de configuration non sensibles (`DB_HOST`, `APP_ENV`…) |
 | `kubectl -n kubequest-app exec deploy/kubequest-app -- printenv DB_HOST` | Ce qu'un pod a **vraiment reçu** pour une variable. ⚠️ Toujours nommer la variable : `printenv` seul afficherait aussi les mots de passe |
