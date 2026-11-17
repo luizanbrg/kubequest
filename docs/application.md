@@ -17,7 +17,8 @@
    - [Commandes](#commandes)
    - [Test de persistance](#test-de-persistance-2026-11-16)
    - [Bonnes pratiques du Deployment](#bonnes-pratiques-du-deployment)
-   - [Tests réalisés](#tests-réalisés-2026-11-16-k3d)
+   - [Mise à jour progressive (RollingUpdate)](#mise-à-jour-progressive-rollingupdate)
+   - [Tests réalisés](#tests-réalisés-k3d)
 8. [Dépannage](#8-dépannage)
    - [Les 5 commandes de diagnostic](#les-5-commandes-de-diagnostic)
    - [Problèmes fréquents](#problèmes-fréquents)
@@ -229,7 +230,40 @@ Exemple vécu lors du test de coupure de MySQL : `/robots.txt` répond toujours 
 redémarrage), `/` répond 500 (readiness ❌, plus de trafic) → dès que MySQL revient, `/` répond à
 nouveau et les pods reçoivent de nouveau des visiteurs, **sans aucun redémarrage**.
 
-### Tests réalisés (2026-11-16, k3d)
+### Mise à jour progressive (RollingUpdate)
+
+Quand une nouvelle version est déployée, Kubernetes remplace les pods **un par un**, sans jamais
+réduire le nombre de pods prêts.
+
+| Réglage | Valeur | Pourquoi |
+|---|---|---|
+| `strategy.type` | `RollingUpdate` | Remplacement progressif, pod par pod |
+| `maxSurge` | `1` | Un pod de la nouvelle version est créé **en plus** (3 pods pendant la mise à jour ; 3 nodes → compatible avec l'anti-affinité) |
+| `maxUnavailable` | `0` | Un ancien pod n'est supprimé **qu'une fois le nouveau prêt** : jamais moins de 2 pods qui servent |
+| `minReadySeconds` | `10` | Le nouveau pod doit rester prêt 10 s avant d'être jugé fiable |
+| `progressDeadlineSeconds` | `180` | Si la nouvelle version n'est pas prête en 3 min, la mise à jour est déclarée en échec (`ProgressDeadlineExceeded`) ; les anciens pods continuent de servir |
+
+```mermaid
+sequenceDiagram
+    participant K as Kubernetes
+    participant V1 as Pods v1 (x2)
+    participant V2 as Pod v2
+    K->>V2: crée 1 pod de la nouvelle version (maxSurge: 1)
+    Note over V1: les 2 pods v1 servent toujours le trafic
+    alt v2 devient prêt (readiness OK pendant 10 s)
+        K->>V1: supprime 1 pod v1, puis recommence pour le suivant
+        Note over V2: au final : 2 pods v2, aucune coupure
+    else v2 n'est jamais prêt (version défaillante)
+        Note over K,V2: aucun pod v1 supprimé (maxUnavailable: 0)
+        K-->>K: après 3 min : ProgressDeadlineExceeded
+        Note over V1: v1 continue de servir → helm rollback pour nettoyer
+    end
+```
+
+**C'est ce qui empêche une version défaillante de prendre la place** : sa readiness échoue, elle ne
+reçoit jamais de trafic, et l'ancienne version reste en service jusqu'au retour en arrière.
+
+### Tests réalisés (k3d)
 
 | Test | Commande | Résultat |
 |---|---|---|
@@ -238,6 +272,10 @@ nouveau et les pods reçoivent de nouveau des visiteurs, **sans aucun redémarra
 | Test Helm | `helm test kubequest-app -n kubequest-app` | `Phase: Succeeded` ✅ |
 | Pod non conforme | `kubectl -n kubequest-app run pirate --image=nginx:1.27` | **Refusé** par `kubequest-non-root` ✅ |
 | Anti-affinité (3 nodes) | `kubectl -n kubequest-app scale deployment kubequest-app --replicas=4` | 3 pods `Running` (1 par node) + 1 pod `Pending` : `3 node(s) didn't match pod anti-affinity rules` ✅ |
+| Mise à jour sans coupure | `kubectl -n kubequest-app rollout restart deployment kubequest-app`, avec un pod de test qui appelle le Service toutes les 0,5 s | Pods remplacés un par un ; **aucune requête en erreur** ✅ |
+| Version défaillante | `helm upgrade kubequest-app . -n kubequest-app --set readinessProbe.httpGet.path=/page-qui-nexiste-pas` | Nouveau pod bloqué en `0/1`, les 2 anciens restent `1/1` ; après 3 min : `ProgressDeadlineExceeded` ✅ |
+| Trafic pendant les 2 tests ci-dessus | Pod de test, ~10 min | **895 requêtes, 895 réponses `200`**, zéro erreur ✅ |
+| Retour en arrière | `helm rollback kubequest-app 6 -n kubequest-app` | Pod défaillant supprimé, nouvelle révision 8 « Rollback to 6 » ✅ |
 
 La policy 03 (images GHCR uniquement) n'est pas encore appliquée en local : les images de l'app
 et de MySQL seront poussées dans le registry au passage sur AWS.
@@ -282,6 +320,8 @@ Lire un `STATUS` :
 | Pod bloqué : `image has non-numeric user (www-data), cannot verify user is non-root` | `runAsNonRoot: true` avec une image qui déclare un **nom** d'utilisateur | Indiquer l'uid numérique : `runAsUser: 33` (déjà fait dans `values.yaml`) |
 | ✅ Pod de l'app en `Pending` : `didn't match pod anti-affinity rules` | Chaque node a déjà un pod de l'app (anti-affinité) : il y a plus de replicas que de nodes | Normal si `replicas` > nombre de nodes. Réduire les replicas ou ajouter un node |
 | ✅ MySQL en `Pending` au redémarrage du cluster : `didn't match PersistentVolume's node affinity` | En local, le volume `local-path` est sur le disque d'**une seule** machine : MySQL ne peut démarrer que là, et attend qu'elle soit prête | Attendre que le node soit `Ready`. Sur AWS, le volume EFS est **partagé** entre les machines : le problème disparaît |
+| ✅ `rollout status` : `exceeded its progress deadline` / un nouveau pod reste en `0/1` | La nouvelle version n'est jamais prête (readiness en échec) : la mise à jour est bloquée, l'ancienne version sert toujours | `describe pod` du nouveau pod (section Events) pour voir pourquoi ; corriger, ou revenir en arrière : `helm history` puis `helm rollback kubequest-app <révision> -n kubequest-app` |
+| ✅ `kubectl logs -f` : `failed to create fsnotify watcher: too many open files` | Limite Linux `inotify` atteinte sur le poste (WSL / k3d) ; le pod, lui, fonctionne | Sans suivi en direct : `kubectl logs <pod> --tail=20`. Durable : `sudo sysctl fs.inotify.max_user_instances=512` (et l'ajouter dans `/etc/sysctl.d/`) |
 | ✅ La ConfigMap a changé mais l'app garde les anciennes valeurs | Les variables d'environnement ne sont lues qu'au démarrage du pod | Automatique grâce à l'annotation `checksum/config` ; sinon `kubectl -n kubequest-app rollout restart deployment kubequest-app` |
 | ✅ `helm lint` : `chart directory is missing these dependencies: mysql` | Le chart MySQL n'a pas été téléchargé (`charts/` n'est pas dans Git) | `helm dependency update` dans `application/helm/kubequest-app` |
 | `ImagePullBackOff` sur l'app | Image introuvable dans le cluster (local) ou Secret `regcred` absent (registry privé) | En local : importer l'image dans k3d (`k3d image import kubequest-app:<tag> -c <cluster>`). Sur AWS : vérifier `imagePullSecrets` et le Secret `regcred` |
@@ -295,6 +335,6 @@ Lire un `STATUS` :
 - [x] Base MySQL via chart officiel
 - [x] Deployment : replicas, probes, resources, labels, non-root
 - [x] Anti-affinité : replicas sur des nodes différents
-- [ ] Stratégie RollingUpdate
+- [x] Stratégie RollingUpdate (mise à jour sans coupure, version défaillante bloquée)
 - [ ] Migrations via un Job (au lieu de `kubectl exec`)
 - [ ] Déploiement GitOps (ArgoCD)
