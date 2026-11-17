@@ -7,12 +7,14 @@ Partie "application" du projet : migration d'une app docker-compose vers Kuberne
 | Dossier | Rôle |
 |---|---|
 | `src/` | App fournie (Laravel + MySQL), Dockerfile et docker-compose d'origine |
-| `helm/` | Chart Helm de l'app (à venir) |
-| `gitops/` | Manifests kustomize lus par ArgoCD (à venir) |
+| `helm/kubequest-app/` | Chart Helm de l'app |
+| `../infrastructure/gitops/` | Manifests lus par ArgoCD (en cours) |
 
 ## Lancer l'app en local (docker-compose)
 
-1. `cd src`
+Depuis la racine du dépôt :
+
+1. `cd application/src`
 2. `cp .env.example .env` puis remplir les valeurs vides
 3. `docker compose up -d`
 

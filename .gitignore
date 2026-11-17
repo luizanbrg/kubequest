@@ -1,1 +1,53 @@
+# ==========================================
+# macOS
+# ==========================================
+.DS_Store
+
+# ==========================================
+# Python / Ansible temporary files
+# ==========================================
+__pycache__/
+*.retry
+.venv/
+*.pyc
+
+# ==========================================
+# Ansible credentials
+# ==========================================
+*.vault
+vault-password*
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# ==========================================
+# Kubernetes credentials
+# ==========================================
+.kube/
+kubeconfig
+*.kubeconfig
+admin.conf
+
+# ==========================================
+# Local infrastructure / runtime files
+# ==========================================
+*.log
+*.tmp
+*.swp
+*.swo
+
+# ==========================================
+# Environment variables / secrets
+# ==========================================
+.env
+.env.*
+!.env.example
+
+
 .github/workflows/mirror.yml
+
+# ==========================================
+# Helm: downloaded subcharts (Chart.lock is committed)
+# ==========================================
+application/helm/*/charts/

@@ -1,6 +1,6 @@
 apiVersion: v2
 name: kubequest-app
-description: A Helm chart for Kubernetes
+description: KubeQuest counter app (Laravel) with its MySQL database
 
 # A chart can be either an 'application' or a 'library' chart.
 #
@@ -21,4 +21,11 @@ version: 0.1.0
 # incremented each time you make changes to the application. Versions are not expected to
 # follow Semantic Versioning. They should reflect the version the application is using.
 # It is recommended to use it with quotes.
-appVersion: "1.16.0"
+appVersion: "0.1.0"
+
+# Official Bitnami MySQL chart (MySQL 8.0, same major as the original docker-compose)
+dependencies:
+  - name: mysql
+    version: 10.2.4
+    repository: oci://registry-1.docker.io/bitnamicharts
+    condition: mysql.enabled
