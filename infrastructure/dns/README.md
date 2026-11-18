@@ -1,5 +1,9 @@
 # DNS public - Follow-up 1 (P3)
 
+La route temporaire publique est dans `aws/app-test-ingress.yaml`. Les noms
+locaux sont geres par `../ingress/local/test-ingress.yaml` ; aucun serveur DNS
+n'est a deployer. Voir la [structure P3](../STRUCTURE-P3.md).
+
 ## Principe et choix
 
 Nous retenons **sslip.io** et la convention `<service>.3.120.212.20.sslip.io`.
@@ -61,7 +65,7 @@ Pour tester exactement le nom `app.<IP>.sslip.io` avant que Laravel soit pret,
 ce dossier fournit une route **temporaire** vers whoami. Depuis la racine du depot :
 
 ```bash
-kubectl apply -f infrastructure/dns/app-test-ingress.yaml
+kubectl apply -f infrastructure/dns/aws/app-test-ingress.yaml
 kubectl get ingress app-dns-test -n ingress-test
 ```
 
@@ -81,7 +85,7 @@ La route temporaire et le futur Ingress Laravel ne doivent pas utiliser le meme
 nom et chemin en parallele. Avant que P2 active sa route `app` :
 
 ```bash
-kubectl delete -f infrastructure/dns/app-test-ingress.yaml
+kubectl delete -f infrastructure/dns/aws/app-test-ingress.yaml
 ```
 
 P2 cree ensuite l'Ingress `app.3.120.212.20.sslip.io` dans `kubequest-app`, avec

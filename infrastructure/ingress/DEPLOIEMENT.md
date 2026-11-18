@@ -53,8 +53,8 @@ Se placer dans le dossier contenant directement `application/` et `infrastructur
 Verifier que les fichiers sont bien disponibles :
 
 ```bash
-ls infrastructure/ingress/values.yaml
-ls infrastructure/dns/app-test-ingress.yaml
+ls infrastructure/ingress/base/values.yaml
+ls infrastructure/dns/aws/app-test-ingress.yaml
 ```
 
 Si une erreur d'authentification Git apparait, utiliser la methode d'acces au depot
@@ -85,7 +85,7 @@ helm upgrade --install traefik traefik/traefik \
   --version 42.1.3 \
   --namespace ingress \
   --create-namespace \
-  -f infrastructure/ingress/values.yaml \
+  -f infrastructure/ingress/base/values.yaml \
   --wait --timeout 5m
 
 kubectl get pods,svc -n ingress
@@ -104,9 +104,9 @@ La route temporaire `app` est reservee au test : si P2 expose deja Laravel sur
 ce nom, ne pas appliquer `app-test-ingress.yaml` et tester Laravel directement.
 
 ```bash
-kubectl apply -f infrastructure/ingress/test-app.yaml
-kubectl apply -f infrastructure/ingress/test-ingress.yaml
-kubectl apply -f infrastructure/dns/app-test-ingress.yaml
+kubectl apply -f infrastructure/ingress/base/test-app.yaml
+kubectl apply -f infrastructure/ingress/aws/test-ingress.yaml
+kubectl apply -f infrastructure/dns/aws/app-test-ingress.yaml
 
 kubectl rollout status deployment/ingress-test -n ingress-test --timeout=120s
 kubectl get pods,svc,ingress -n ingress-test
@@ -162,7 +162,7 @@ Ne cocher les criteres d'exposition qu'apres le test reel.
 Avant que P2 active son Ingress sur le nom `app`, retirer la route temporaire :
 
 ```bash
-kubectl delete -f infrastructure/dns/app-test-ingress.yaml
+kubectl delete -f infrastructure/dns/aws/app-test-ingress.yaml
 ```
 
 P2 ajoute ensuite dans son chart Helm un Ingress situe dans `kubequest-app`,
@@ -173,8 +173,8 @@ Le DNS et le controleur Traefik restent identiques.
 Apres collecte des preuves et quand whoami n'est plus utile, retirer le test :
 
 ```bash
-kubectl delete -f infrastructure/ingress/test-ingress.yaml
-kubectl delete -f infrastructure/ingress/test-app.yaml
+kubectl delete -f infrastructure/ingress/aws/test-ingress.yaml
+kubectl delete -f infrastructure/ingress/base/test-app.yaml
 ```
 
 Cela supprime aussi le namespace temporaire `ingress-test`. Ne pas y conserver

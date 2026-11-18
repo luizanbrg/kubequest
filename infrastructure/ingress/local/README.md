@@ -57,8 +57,8 @@ raccorde au NodePort 30080 du serveur, et 8443 au NodePort 30443.
 ```powershell
 helm repo add traefik https://traefik.github.io/charts
 helm repo update
-helm upgrade --install traefik traefik/traefik --version 42.1.3 --namespace ingress --create-namespace --kubeconfig $p3Kubeconfig -f infrastructure/ingress/values.yaml --wait --timeout 5m
-kubectl --kubeconfig $p3Kubeconfig apply -f infrastructure/ingress/test-app.yaml
+helm upgrade --install traefik traefik/traefik --version 42.1.3 --namespace ingress --create-namespace --kubeconfig $p3Kubeconfig -f infrastructure/ingress/base/values.yaml --wait --timeout 5m
+kubectl --kubeconfig $p3Kubeconfig apply -f infrastructure/ingress/base/test-app.yaml
 kubectl --kubeconfig $p3Kubeconfig apply -f infrastructure/ingress/local/test-ingress.yaml
 kubectl --kubeconfig $p3Kubeconfig rollout status deployment/ingress-test -n ingress-test --timeout=120s
 ```
