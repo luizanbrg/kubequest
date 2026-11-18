@@ -1,12 +1,14 @@
 - `ansible/` : provisioning du cluster (P1).
-- [`ingress/`](ingress/README.md) : Traefik en NodePort et application de test (P3).
-- [`dns/`](dns/README.md) : convention des noms publics sslip.io et validation DNS (P3).
+- [`ingress/`](README.md) : Traefik en NodePort et application de test (P3).
+- [`dns/`](../dns/README.md) : convention des noms publics sslip.io et validation DNS (P3).
 
 Namespaces convenus : `kubequest-app`, `argocd`, `sealed-secrets`, `ingress`,
 `cert-manager`, `auth`, `monitoring`, `headlamp`.
 Le namespace temporaire `ingress-test` sert uniquement a valider le routage P3.
 
 # Ingress - Follow-up 1 (P3)
+
+Etape suivante : [HTTPS avec cert-manager](../cert-manager/README.md).
 
 Pour integrer les fichiers une fois le cluster P1 pret, suivre le
 [guide de deploiement pas a pas](DEPLOIEMENT.md).
@@ -37,9 +39,12 @@ Pour Laravel, l'Ingress restera dans `kubequest-app`, avec son Service (coordina
 
 | Fichier | Role |
 | --- | --- |
-| `values.yaml` | Configuration du chart Helm Traefik |
-| `test-app.yaml` | Namespace, Deployment whoami et Service interne |
-| `test-ingress.yaml` | Routage du nom DNS vers le Service de test |
+| `base/values.yaml` | Configuration Helm Traefik commune au local et a AWS |
+| `base/test-app.yaml` | Application de test commune : namespace, Deployment et Service |
+| `aws/test-ingress.yaml` | Routage avec le nom public AWS |
+| `local/test-ingress.yaml` | Routage avec les noms locaux |
+
+Convention commune : [structure des configurations P3](../STRUCTURE-P3.md).
 
 Les images Traefik et whoami doivent rester compatibles `linux/arm64` pour les
 instances t4g.medium. Le test utilise `traefik/whoami:v1.11.0`, disponible en ARM64.
@@ -91,13 +96,13 @@ helm repo add traefik https://traefik.github.io/charts
 helm repo update
 
 # Rendu local : aucune modification du cluster.
-helm template traefik traefik/traefik --version 42.1.3 --namespace ingress --kube-version 1.30.0 -f infrastructure/ingress/values.yaml
+helm template traefik traefik/traefik --version 42.1.3 --namespace ingress --kube-version 1.30.0 -f infrastructure/ingress/base/values.yaml
 
 # Installation de la release, a faire une fois les prerequis confirmes.
-helm upgrade --install traefik traefik/traefik --version 42.1.3 --namespace ingress --create-namespace -f infrastructure/ingress/values.yaml --wait --timeout 5m
+helm upgrade --install traefik traefik/traefik --version 42.1.3 --namespace ingress --create-namespace -f infrastructure/ingress/base/values.yaml --wait --timeout 5m
 
-kubectl apply -f infrastructure/ingress/test-app.yaml
-kubectl apply -f infrastructure/ingress/test-ingress.yaml
+kubectl apply -f infrastructure/ingress/base/test-app.yaml
+kubectl apply -f infrastructure/ingress/aws/test-ingress.yaml
 kubectl rollout status deployment/ingress-test -n ingress-test --timeout=120s
 ```
 
@@ -155,12 +160,12 @@ Ne pas cocher l'accessibilite externe sur la seule base d'un port-forward ou d'u
 Conserver la commande de test, sa date et une capture du navigateur pour la demonstration.
 L'app whoami affiche des informations de requete : la retirer apres validation.
 Si la route temporaire de l'[issue DNS](../dns/README.md) a ete deployee, la
-retirer d'abord : `kubectl delete -f infrastructure/dns/app-test-ingress.yaml`.
+retirer d'abord : `kubectl delete -f infrastructure/dns/aws/app-test-ingress.yaml`.
 Pour retirer uniquement le test (sans toucher au controleur partage) :
 
 ```bash
-kubectl delete -f infrastructure/ingress/test-ingress.yaml
-kubectl delete -f infrastructure/ingress/test-app.yaml
+kubectl delete -f infrastructure/ingress/aws/test-ingress.yaml
+kubectl delete -f infrastructure/ingress/base/test-app.yaml
 ```
 
 ## References
