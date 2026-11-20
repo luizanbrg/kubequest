@@ -7,9 +7,9 @@ spec:
   project: default
 
   source:
-    repoURL: https://github.com/luizanbrg/kubequest.git
-    targetRevision: main
-    path: gitops/applications
+    repoURL: https://github.com/luizanbrg/kube-local.git
+    targetRevision: dev
+    path: infrastructure/gitops/applications
 
   destination:
     server: https://kubernetes.default.svc
