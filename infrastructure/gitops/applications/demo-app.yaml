@@ -9,9 +9,9 @@ spec:
   project: default
 
   source:
-    repoURL: https://github.com/luizanbrg/kubequest.git
-    targetRevision: main
-    path: gitops/workloads/demo
+    repoURL: https://github.com/luizanbrg/kube-local.git
+    targetRevision: dev
+    path: infrastructure/gitops/workloads/demo
 
   destination:
     server: https://kubernetes.default.svc
