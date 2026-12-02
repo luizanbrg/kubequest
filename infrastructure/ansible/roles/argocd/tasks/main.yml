@@ -27,8 +27,7 @@
       - kubectl
       - apply
       - -f
-      - -
-  args:
+      - "-"
     stdin: "{{ argocd_namespace_manifest.stdout }}"
   register: namespace_apply
   changed_when: "'created' in namespace_apply.stdout or 'configured' in namespace_apply.stdout"
