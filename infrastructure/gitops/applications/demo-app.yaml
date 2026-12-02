@@ -11,7 +11,8 @@ spec:
   source:
     repoURL: https://github.com/luizanbrg/kube-local.git
     targetRevision: dev
-    path: infrastructure/gitops/workloads/demo
+    path: infrastructure/gitops/workloads/demo/overlays/local
+    kustomize: {}
 
   destination:
     server: https://kubernetes.default.svc
