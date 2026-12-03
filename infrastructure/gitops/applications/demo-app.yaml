@@ -9,7 +9,7 @@ spec:
   project: default
 
   source:
-    repoURL: https://github.com/luizanbrg/kube-local.git
+    repoURL: https://github.com/luizanbrg/kubequest.git
     targetRevision: dev
     path: infrastructure/gitops/workloads/demo/overlays/local
 
