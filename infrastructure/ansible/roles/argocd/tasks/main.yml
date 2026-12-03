@@ -49,6 +49,21 @@
     'configured' in argocd_install.stdout or
     'serverside-applied' in argocd_install.stdout
 
+- name: Enable Helm rendering in Argo CD Kustomize
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - patch
+      - configmap
+      - argocd-cm
+      - -n
+      - "{{ argocd_namespace }}"
+      - --type=merge
+      - -p
+      - '{"data":{"kustomize.buildOptions":"--enable-helm"}}'
+  register: argocd_kustomize_config
+  changed_when: "'(no change)' not in argocd_kustomize_config.stdout"
+
 - name: Wait for Argo CD CRDs to become established
   ansible.builtin.command:
     argv:
