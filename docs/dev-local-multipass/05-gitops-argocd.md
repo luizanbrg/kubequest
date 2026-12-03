@@ -1,53 +1,51 @@
 # Phase 5 — Bootstrap GitOps with Argo CD
 
-**Project:** KUBE — Kubernetes Infrastructure  
-**Environment:** Local development with Multipass on macOS  
-**Deployment method:** Ansible + Argo CD + GitHub  
+**Project:** KUBE — Kubernetes / AWS Infrastructure  
+**Responsibility:** P1 — Argo CD and infrastructure GitOps  
+**Environment:** macOS, Multipass, Ubuntu 24.04, Kubernetes v1.35  
+**Automation:** Ansible  
+**GitOps:** Argo CD, Kustomize, Helm rendering  
 **Status:** Completed and validated
 
 ---
 
 ## 1. Objective
 
-The objective of Phase 5 was to introduce **GitOps** into our Kubernetes infrastructure by installing and configuring Argo CD.
+The objective of Phase 5 was to introduce GitOps into the Kubernetes infrastructure using Argo CD.
 
-During Phases 1–4, we provisioned and configured our Kubernetes cluster using Ansible.
+The cluster had previously been created and configured using Ansible during Phases 1–4.
 
-Until this phase, infrastructure components were installed using Ansible playbooks and Kubernetes manifests applied through `kubectl`.
+Phase 5 introduces a declarative deployment model where Git becomes the source of truth for Kubernetes resources managed by Argo CD.
 
-With GitOps, we introduce a declarative deployment model in which **Git becomes the source of truth for Kubernetes resources managed by Argo CD**.
+The implementation objectives were:
 
-The goals were to:
-
-- Install Argo CD automatically using Ansible.
-- Configure a GitHub repository as the GitOps configuration source.
+- Automate Argo CD installation using Ansible.
+- Establish a GitOps repository structure.
 - Implement the App of Apps pattern.
-- Deploy Kubernetes workloads through Git.
-- Enable automatic synchronization and self-healing.
-- Validate the deployment using a test NGINX application.
-- Keep the implementation portable for future AWS deployment.
+- Deploy Kubernetes resources automatically from Git.
+- Configure automatic synchronization, pruning and self-healing.
+- Integrate Kustomize using bases and environment-specific overlays.
+- Enable Helm chart rendering through Kustomize.
+- Validate the complete deployment process using a demonstration application.
+- Prepare the infrastructure for future AWS deployment and integration with P2's Laravel application.
 
-Ansible remains responsible for provisioning the underlying infrastructure and bootstrapping Argo CD.
-
-Argo CD becomes responsible for deploying and reconciling Kubernetes applications declared in Git.
+The application itself is not deployed during this phase. Its integration depends on Sealed Secrets, the application GitOps configuration and MySQL prerequisites.
 
 ---
 
 ## 2. Prerequisites
 
-Phase 5 relies on the infrastructure configured in the previous phases.
+The following phases had already been completed:
 
-| Phase | Component | Status |
-|---|---|---|
-| Phase 1 | Multipass VMs and Ansible connectivity | Completed |
-| Phase 2 | OS preparation, containerd and Kubernetes binaries | Completed |
-| Phase 3 | Kubernetes cluster initialization with kubeadm | Completed |
-| Phase 4 | Calico CNI and Pod networking | Completed |
-| Phase 5 | Argo CD and GitOps bootstrap | Completed |
+| Phase | Description |
+|---|---|
+| Phase 1 | Multipass VMs and Ansible connectivity |
+| Phase 2 | OS prerequisites, containerd and Kubernetes binaries |
+| Phase 3 | Kubernetes cluster initialization using kubeadm |
+| Phase 4 | Calico CNI and networking |
+| Phase 5 | Argo CD and GitOps bootstrap |
 
-### 2.1 Existing cluster
-
-The local environment consists of three Ubuntu 24.04 VMs running through Multipass.
+### Existing infrastructure
 
 | Node | IP address | Role |
 |---|---|---|
@@ -55,504 +53,182 @@ The local environment consists of three Ubuntu 24.04 VMs running through Multipa
 | worker-1 | 192.168.252.3 | Worker |
 | worker-2 | 192.168.252.4 | Worker |
 
-Additional configuration:
+Additional characteristics:
 
-- Kubernetes: v1.35
-- Container runtime: containerd
-- CNI: Calico
-- Pod network: `10.244.0.0/16`
-- Service network: `10.96.0.0/12`
-- Provisioning and configuration: Ansible
-- Kubernetes administration: kubectl on macOS
+- Kubernetes v1.35
+- Ubuntu 24.04
+- containerd
+- Calico networking
+- Pod CIDR: `10.244.0.0/16`
+- Service CIDR: `10.96.0.0/12`
+- Ansible execution from macOS
+- Kubernetes API access through local kubeconfig
 
-The Kubernetes API was already accessible from macOS using the local kubeconfig configured during Phase 3.
-
-### 2.2 Prerequisite validation
-
-Before proceeding, we verified cluster availability:
+Before installation, cluster availability was verified:
 
 ```bash
-kubectl get nodes -o wide
+kubectl get nodes
 kubectl get pods -n kube-system
 kubectl get pods -n calico-system
-kubectl get pods -n tigera-operator
 kubectl cluster-info
 kubectl get --raw='/readyz'
 ```
 
-Expected results:
-
-- All three Kubernetes nodes in `Ready` status.
-- Kubernetes system Pods running.
-- Calico networking components operational.
-- Kubernetes API responding with `ok`.
-
-This confirmed the cluster was ready to host Argo CD.
+The Kubernetes nodes were Ready, and the cluster networking and API were operational.
 
 ---
 
-## 3. Architecture and design decisions
+## 3. Architecture
 
-### 3.1 GitOps architecture
+### 3.1 Separation between Ansible and Argo CD
 
-Our infrastructure management is divided into two layers.
+Ansible remains responsible for:
 
-**Layer 1 — Ansible**
-
-Ansible manages:
-
-- VM configuration.
-- Operating system prerequisites.
-- Container runtime.
-- Kubernetes installation.
-- Cluster initialization.
-- Calico installation.
-- Initial Argo CD installation.
-
-**Layer 2 — Argo CD**
+- VM and operating system configuration.
+- Container runtime installation.
+- Kubernetes cluster creation.
+- Calico networking.
+- Initial Argo CD installation and bootstrap.
 
 Argo CD manages:
 
-- Kubernetes Applications declared in Git.
-- Application Deployments.
-- Services and namespaces.
-- Future Kubernetes add-ons and platform services.
-- Automatic reconciliation of managed resources.
+- Kubernetes resources declared in Git.
+- Platform components.
+- Applications and workloads.
+- Synchronization between Git and the cluster.
 
 Architecture:
 
 ```text
                     macOS
                       |
-                   Ansible
+                    Ansible
                       |
                       v
               Kubernetes API
                       |
                       v
-             Bootstrap Argo CD
+              Argo CD bootstrap
                       |
                       v
-             +----------------+
-             |    Argo CD     |
-             +----------------+
-                      |
-                      | Reads configuration
-                      v
-             GitHub repository
+                  Argo CD
                       |
                       v
-             GitOps Applications
+                 GitHub
                       |
-                      v
-             Kubernetes resources
-                      |
-             +--------+--------+
-             |                 |
-          worker-1          worker-2
+              +-------+-------+
+              |               |
+              v               v
+       Infrastructure     Application
+           GitOps           GitOps
+              |               |
+              v               v
+       Platform tools     Laravel + MySQL
 ```
 
-### 3.2 Why Ansible installs Argo CD
+The infrastructure path is already operational. The application path is prepared architecturally but awaits integration.
 
-GitOps introduces a bootstrap dependency:
+### 3.2 Bootstrap problem
 
-If Argo CD is responsible for deploying Kubernetes resources from Git, something must first install Argo CD itself.
+Argo CD is supposed to deploy Kubernetes resources using Git.
 
-We resolved this using **Ansible as the bootstrap mechanism**.
+However, Argo CD must first be installed before it can manage anything.
 
-Ansible installs Argo CD and creates the initial root Application.
+We resolve this dependency by using Ansible to install Argo CD and create the initial root Application.
 
-Afterward, Argo CD retrieves the desired configuration from Git and manages the child Applications and their resources.
+Afterward, Argo CD manages the child Applications and their Kubernetes resources.
 
-This prevents a circular dependency during cluster initialization.
+### 3.3 Repository separation
 
-### 3.3 Why Argo CD is installed from macOS
+The project allows infrastructure and application GitOps configurations to be maintained in separate directories within the same GitHub repository.
 
-Unlike previous Ansible phases, the Phase 5 playbook runs locally.
-
-The playbook uses:
-
-```yaml
-hosts: localhost
-connection: local
-```
-
-The Kubernetes API is already reachable from macOS through `kubectl`.
-
-Therefore, Ansible does not need to connect to the control-plane VM through SSH to install Argo CD.
-
-The execution flow becomes:
+The team agreed to the following organization:
 
 ```text
-Mac
- |
- +-- Ansible
-       |
-       +-- kubectl
-             |
-             +-- Kubernetes API
-                   |
-                   +-- Argo CD resources
+kubequest/
+├── infrastructure/
+│   ├── ansible/
+│   └── gitops/
+│       ├── bootstrap/
+│       ├── applications/
+│       └── workloads/
+│
+└── application/
+    ├── src/
+    ├── helm/
+    └── gitops/             # P2 integration
+        ├── base/
+        └── overlays/
+            ├── local/
+            └── aws/
 ```
 
-This also improves portability because the deployment depends on Kubernetes API connectivity rather than a specific control-plane VM address.
+Responsibilities:
 
-### 3.4 Why Calico remains managed by Ansible
+- P1 maintains infrastructure GitOps and the Argo CD configuration.
+- P2 maintains the application's GitOps configuration, Helm chart and Kustomize overlays.
+- P1 creates the Argo CD Application that references P2's configuration.
 
-Calico was deliberately kept outside Argo CD management at this stage.
+The shared team repository is `luizanbrg/kubequest`, using the `dev` branch.
 
-Argo CD requires working cluster networking to communicate with Kubernetes services and repositories.
+During local validation, the existing NGINX demo Application was configured to follow `luizanbrg/kube-local`, also on `dev`.
 
-Since Calico provides this networking, managing its initial installation through Argo CD could introduce a dependency problem.
-
-For our project:
-
-- Ansible manages Kubernetes and Calico.
-- Ansible bootstraps Argo CD.
-- Argo CD manages subsequent Kubernetes workloads.
-
-This separation can be revisited later if necessary.
+These two Git remotes must not be confused when integrating the team's application.
 
 ---
 
-## 4. Repository organization
+## 4. Argo CD installation using Ansible
 
-The infrastructure repository was extended to include the new Argo CD Ansible role and GitOps configuration.
+### 4.1 Ansible role organization
 
-The relevant structure is:
+The following files are used:
 
 ```text
-kube-ansible-local/
-|
+infrastructure/
 ├── ansible/
-│   |
 │   ├── phase5-gitops.yml
-│   |
-│   ├── roles/
+│   ├── files/
 │   │   └── argocd/
-│   │       ├── defaults/
-│   │       │   └── main.yml
-│   │       └── tasks/
-│   │           └── main.yml
-│   |
-│   └── files/
+│   │       ├── install.yaml
+│   │       └── root-app.yaml
+│   └── roles/
 │       └── argocd/
-│           ├── install.yaml
-│           └── root-app.yaml
+│           ├── defaults/
+│           │   └── main.yml
+│           └── tasks/
+│               └── main.yml
 │
-├── gitops/
-│   ├── bootstrap/
-│   │   └── root-app.yaml
-│   │
-│   ├── applications/
-│   │   └── demo-app.yaml
-│   │
-│   └── workloads/
-│       └── demo/
-│           ├── namespace.yaml
-│           ├── deployment.yaml
-│           └── service.yaml
-│
-└── ...
+└── gitops/
+    ├── bootstrap/
+    │   └── root-app.yaml
+    └── applications/
+        └── demo-app.yaml
 ```
 
-The structure distinguishes between two responsibilities.
+Argo CD is installed using its official Kubernetes installation manifest, stored locally for reproducibility.
 
-**`ansible/`**
+The installation uses server-side apply.
 
-Contains the automation needed to install Argo CD and initialize GitOps.
-
-**`gitops/`**
-
-Contains the Kubernetes configuration that Argo CD retrieves from GitHub.
-
-This means that after the initial bootstrap, most application changes can be performed through Git without rerunning Ansible.
-
-### 4.1 Git repositories
-
-The local infrastructure repository is:
-
-`kube-ansible-local`
-
-The GitHub repositories used in our project include:
-
-- `luizanbrg/kube-local`
-- `luizanbrg/kubequest`
-
-The local working branch used during our final validation was `dev`.
-
-The Argo CD root Application must reference the correct remote repository and branch containing the GitOps manifests.
-
-For example, our project has used:
-
-```yaml
-repoURL: https://github.com/luizanbrg/kubequest.git
-targetRevision: dev
-path: infrastructure/gitops/applications
-```
-
-The exact path must match the directory layout in the selected remote repository.
-
-Ansible does not automatically transfer the local files to GitHub. They must be committed and pushed before Argo CD can retrieve them.
-
----
-
-## 5. Installing Argo CD
-
-### 5.1 Installation manifest
-
-We chose to install Argo CD using its official Kubernetes installation manifest, pinned to a specific release.
-
-The manifest was stored locally at:
-
-```text
-ansible/files/argocd/install.yaml
-```
-
-This was done for reproducibility.
-
-Using a locally stored versioned manifest ensures that multiple executions of our Ansible playbook use the same installation configuration instead of silently adopting a newer version.
-
-The installation was designed around Argo CD v3.6.1.
-
-The official manifest can be retrieved using:
-
-```bash
-curl -fL \
-  https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.1/manifests/install.yaml \
-  -o ansible/files/argocd/install.yaml
-```
-
-The manifest includes the Kubernetes resources required by Argo CD, including:
-
-- CustomResourceDefinitions (CRDs).
-- Deployments and StatefulSets.
-- Services.
-- ServiceAccounts.
-- Roles and ClusterRoles.
-- RoleBindings and ClusterRoleBindings.
-- ConfigMaps and related configuration resources.
-
-### 5.2 Ansible role variables
+### 4.2 Role variables
 
 File:
 
-`ansible/roles/argocd/defaults/main.yml`
+`infrastructure/ansible/roles/argocd/defaults/main.yml`
 
 ```yaml
 ---
 argocd_namespace: argocd
-
 argocd_manifest: "{{ playbook_dir }}/files/argocd/install.yaml"
-
-argocd_root_application: "{{ playbook_dir }}/files/argocd/root-app.yaml"
+argocd_root_application: "{{ playbook_dir }}/../gitops/bootstrap/root-app.yaml"
 ```
 
-These variables define:
+These variables define the namespace and manifest locations.
 
-| Variable | Purpose |
-|---|---|
-| `argocd_namespace` | Namespace where Argo CD is installed |
-| `argocd_manifest` | Local installation manifest |
-| `argocd_root_application` | Root Application manifest used for bootstrap |
-
-The Ansible variable `playbook_dir` ensures the files are resolved relative to the location of the playbook.
-
-This avoids hardcoding an absolute path specific to one developer's computer.
-
-### 5.3 Ansible role tasks
+### 4.3 Playbook
 
 File:
 
-`ansible/roles/argocd/tasks/main.yml`
-
-The role performs nine tasks.
-
-**Task 1 — Verify Kubernetes API connectivity**
-
-```yaml
-- name: Verify Kubernetes API connectivity
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - get
-      - --raw=/readyz
-  register: kubernetes_ready
-  changed_when: false
-```
-
-This verifies that the local machine can communicate with the Kubernetes API.
-
-**Task 2 — Generate the namespace manifest**
-
-```yaml
-- name: Create Argo CD namespace
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - create
-      - namespace
-      - "{{ argocd_namespace }}"
-      - --dry-run=client
-      - -o
-      - yaml
-  register: argocd_namespace_manifest
-  changed_when: false
-```
-
-This command generates the namespace definition without immediately creating the resource.
-
-**Task 3 — Apply the namespace**
-
-```yaml
-- name: Apply Argo CD namespace
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - apply
-      - -f
-      - -
-  args:
-    stdin: "{{ argocd_namespace_manifest.stdout }}"
-  register: namespace_apply
-  changed_when: >
-    'created' in namespace_apply.stdout or
-    'configured' in namespace_apply.stdout
-```
-
-The namespace is created only if it does not already exist, or updated if its configuration differs.
-
-**Task 4 — Install Argo CD**
-
-```yaml
-- name: Install Argo CD
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - apply
-      - --server-side
-      - --field-manager=ansible-argocd-bootstrap
-      - -n
-      - "{{ argocd_namespace }}"
-      - -f
-      - "{{ argocd_manifest }}"
-  register: argocd_install
-  changed_when: >
-    'created' in argocd_install.stdout or
-    'configured' in argocd_install.stdout or
-    'serverside-applied' in argocd_install.stdout
-```
-
-We use `kubectl apply --server-side` to install the Argo CD resources.
-
-Server-side apply delegates the reconciliation of the declarative configuration to the Kubernetes API server.
-
-It is particularly useful for the installation of CRDs containing large schemas.
-
-**Task 5 — Wait for Argo CD CRDs**
-
-```yaml
-- name: Wait for Argo CD CRDs to become established
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - wait
-      - --for=condition=Established
-      - --timeout=180s
-      - crd/applications.argoproj.io
-      - crd/appprojects.argoproj.io
-  changed_when: false
-```
-
-Argo CD introduces new Kubernetes resource types, including `Application` and `AppProject`.
-
-Their CRDs must be established before we create the root Application.
-
-**Task 6 — Wait for the Argo CD server**
-
-```yaml
-- name: Wait for Argo CD server
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - rollout
-      - status
-      - deployment/argocd-server
-      - -n
-      - "{{ argocd_namespace }}"
-      - --timeout=300s
-  changed_when: false
-```
-
-The Argo CD server provides the web interface and API.
-
-**Task 7 — Wait for the repository server**
-
-```yaml
-- name: Wait for Argo CD repository server
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - rollout
-      - status
-      - deployment/argocd-repo-server
-      - -n
-      - "{{ argocd_namespace }}"
-      - --timeout=300s
-  changed_when: false
-```
-
-The repository server retrieves and processes application configuration from Git repositories.
-
-**Task 8 — Wait for the Application controller**
-
-```yaml
-- name: Wait for Argo CD application controller
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - rollout
-      - status
-      - statefulset/argocd-application-controller
-      - -n
-      - "{{ argocd_namespace }}"
-      - --timeout=300s
-  changed_when: false
-```
-
-The Application controller monitors the actual Kubernetes resources and reconciles them with the desired state defined in Git.
-
-**Task 9 — Bootstrap the root Application**
-
-```yaml
-- name: Bootstrap root GitOps Application
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - apply
-      - -n
-      - "{{ argocd_namespace }}"
-      - -f
-      - "{{ argocd_root_application }}"
-  register: root_application_apply
-  changed_when: >
-    'created' in root_application_apply.stdout or
-    'configured' in root_application_apply.stdout
-```
-
-This is the actual GitOps bootstrap step.
-
-Ansible creates the first Argo CD Application, which points to the Git directory containing all child Application definitions.
-
-Afterward, Argo CD takes over management of those child Applications.
-
----
-
-## 6. Phase 5 Ansible playbook
-
-File:
-
-`ansible/phase5-gitops.yml`
+`infrastructure/ansible/phase5-gitops.yml`
 
 ```yaml
 ---
@@ -565,533 +241,64 @@ File:
     - argocd
 ```
 
-Unlike previous phases, this playbook is executed against `localhost`.
+The playbook operates locally through the Kubernetes API instead of connecting to the Multipass nodes through SSH.
 
-This is because the installation uses `kubectl` and the existing kubeconfig on macOS.
+### 4.4 Ansible installation tasks
 
-The playbook does not require the Multipass SSH inventory.
+The Argo CD role now includes ten tasks:
 
-### 6.1 Syntax verification
+1. Verify Kubernetes API connectivity.
+2. Generate the Argo CD namespace manifest.
+3. Apply the Argo CD namespace.
+4. Install Argo CD using server-side apply.
+5. Enable Helm rendering in Kustomize.
+6. Wait for the Argo CD CRDs.
+7. Wait for the Argo CD server.
+8. Wait for the repository server.
+9. Wait for the Application controller.
+10. Bootstrap the root GitOps Application.
 
-Before executing the playbook:
-
-```bash
-cd ansible
-
-ansible-playbook --syntax-check phase5-gitops.yml
-```
-
-### 6.2 Execution
-
-```bash
-ansible-playbook phase5-gitops.yml
-```
-
-This performs the entire bootstrap process automatically.
+The fifth task was added after the initial installation to support P2's Helm/Kustomize integration.
 
 ---
 
-## 7. Configuring the root GitOps Application
+## 5. App of Apps configuration
 
-We implemented the **App of Apps** pattern.
-
-Instead of creating every Argo CD Application manually, we created one root Application that manages other Applications.
-
-The architecture is:
+The App of Apps pattern was implemented to allow Argo CD to manage other Argo CD Applications.
 
 ```text
-Argo CD
-   |
-   +-- infra-root
-          |
-          +-- demo-app
-                 |
-                 +-- Namespace
-                 +-- Deployment
-                 +-- Service
+infra-root
+    |
+    v
+infrastructure/gitops/applications/
+    |
+    +-- demo-app
+    |
+    +-- Future infrastructure Applications
+    |
+    +-- Future Laravel Application registration
 ```
 
-### 7.1 Root Application
+The root Application reads child Application definitions from the GitHub repository.
 
-File:
-
-`gitops/bootstrap/root-app.yaml`
-
-Representative configuration:
+A representative source configuration is:
 
 ```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: infra-root
+source:
+  repoURL: https://github.com/luizanbrg/kube-local.git
+  targetRevision: dev
+  path: infrastructure/gitops/applications
+```
+
+The destination is the internal Kubernetes API:
+
+```yaml
+destination:
+  server: https://kubernetes.default.svc
   namespace: argocd
-
-spec:
-  project: default
-
-  source:
-    repoURL: https://github.com/luizanbrg/kubequest.git
-    targetRevision: dev
-    path: infrastructure/gitops/applications
-
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: argocd
-
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
 ```
 
-The configuration defines:
-
-| Field | Description |
-|---|---|
-| `repoURL` | GitHub repository containing GitOps manifests |
-| `targetRevision` | Git branch followed by Argo CD |
-| `path` | Directory containing child Application definitions |
-| `destination.server` | Kubernetes API address |
-| `destination.namespace` | Namespace for Application resources |
-| `automated` | Enables automatic synchronization |
-| `prune` | Removes managed resources deleted from Git |
-| `selfHeal` | Reconciles changes made directly to Kubernetes |
-
-The address:
-
-```text
-https://kubernetes.default.svc
-```
-
-refers to the Kubernetes API Service inside the cluster.
-
-It allows the Application configuration to work without hardcoding the local control-plane IP address.
-
-### 7.2 Bootstrap manifest copy
-
-The root Application was also stored at:
-
-```text
-ansible/files/argocd/root-app.yaml
-```
-
-This copy is used by Ansible during installation.
-
-The GitOps copy is stored in:
-
-```text
-gitops/bootstrap/root-app.yaml
-```
-
-Both must remain consistent.
-
-For the initial implementation, the copy can be created with:
-
-```bash
-cp gitops/bootstrap/root-app.yaml \
-   ansible/files/argocd/root-app.yaml
-```
-
----
-
-## 8. Creating the child Application
-
-File:
-
-`gitops/applications/demo-app.yaml`
-
-Representative configuration:
-
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: demo-app
-  namespace: argocd
-  finalizers:
-    - resources-finalizer.argocd.argoproj.io
-
-spec:
-  project: default
-
-  source:
-    repoURL: https://github.com/luizanbrg/kubequest.git
-    targetRevision: dev
-    path: infrastructure/gitops/workloads/demo
-
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: gitops-demo
-
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
-```
-
-This child Application is responsible for deploying the resources in the demo workload directory.
-
-It is not created manually with `kubectl`.
-
-Instead:
-
-1. Ansible creates `infra-root`.
-2. Argo CD reads the root Application's Git directory.
-3. Argo CD discovers `demo-app.yaml`.
-4. Argo CD creates the child Application.
-5. The child Application deploys the workload manifests.
-
-This is the central mechanism of the App of Apps pattern.
-
----
-
-## 9. Creating the demonstration workload
-
-To validate GitOps, we used a simple NGINX application.
-
-It includes a Namespace, Deployment and Service.
-
-### 9.1 Namespace
-
-File:
-
-`gitops/workloads/demo/namespace.yaml`
-
-```yaml
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: gitops-demo
-  labels:
-    app.kubernetes.io/part-of: gitops-demo
-```
-
-This provides an isolated namespace for our demonstration resources.
-
-### 9.2 Deployment
-
-File:
-
-`gitops/workloads/demo/deployment.yaml`
-
-Initial configuration:
-
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: nginx-demo
-  namespace: gitops-demo
-
-spec:
-  replicas: 2
-
-  selector:
-    matchLabels:
-      app: nginx-demo
-
-  template:
-    metadata:
-      labels:
-        app: nginx-demo
-
-    spec:
-      containers:
-        - name: nginx
-          image: nginx:1.28.0
-
-          ports:
-            - containerPort: 80
-
-          resources:
-            requests:
-              cpu: 50m
-              memory: 64Mi
-            limits:
-              cpu: 250m
-              memory: 128Mi
-```
-
-The Deployment initially requests two NGINX replicas.
-
-Kubernetes schedules and manages the Pods using its normal Deployment controller.
-
-Argo CD is responsible for keeping the Deployment configuration synchronized with Git.
-
-### 9.3 Service
-
-File:
-
-`gitops/workloads/demo/service.yaml`
-
-```yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: nginx-demo
-  namespace: gitops-demo
-
-spec:
-  type: ClusterIP
-
-  selector:
-    app: nginx-demo
-
-  ports:
-    - port: 80
-      targetPort: 80
-      protocol: TCP
-```
-
-The Service provides a stable internal endpoint for NGINX.
-
-Using `ClusterIP` avoids exposing the demonstration application publicly.
-
----
-
-## 10. Git repository synchronization
-
-Argo CD retrieves manifests from the GitHub repository specified in its Application configuration.
-
-Therefore, the manifests must exist in the remote repository before synchronization succeeds.
-
-The general workflow is:
-
-```text
-Local development
-       |
-       v
-Modify YAML manifests
-       |
-       v
-Validate changes
-       |
-       v
-Git commit
-       |
-       v
-Git push
-       |
-       v
-GitHub repository
-       |
-       v
-Argo CD detects changes
-       |
-       v
-Kubernetes reconciliation
-```
-
-### 10.1 YAML validation
-
-A local Kubernetes dry run can be performed using:
-
-```bash
-kubectl apply \
-  --dry-run=client \
-  --validate=false \
-  -f gitops/workloads/demo/
-```
-
-This checks local processing of the manifests without creating resources.
-
-Because `--validate=false` disables schema validation, additional validation is useful when modifying complex manifests.
-
-### 10.2 Git commits
-
-Our infrastructure uses a local development repository with multiple Git remotes.
-
-During the project, we established separate workflows for publishing changes to `kube-local` and `kubequest`.
-
-The active local development branch during the final Phase 5 verification was `dev`.
-
-When publishing GitOps manifests, it is essential to ensure that:
-
-- The correct remote repository receives the changes.
-- The branch referenced by Argo CD contains the latest manifests.
-- The remote directory matches the Application `path`.
-- No credentials or sensitive configuration are committed.
-
-A successful local commit alone is not sufficient. Argo CD reads the remote Git repository, not the developer's local files.
-
----
-
-## 11. Accessing Argo CD
-
-### 11.1 Verify Argo CD resources
-
-```bash
-kubectl get pods -n argocd
-```
-
-The installation contains multiple components, including:
-
-- `argocd-server`
-- `argocd-repo-server`
-- `argocd-application-controller`
-- `argocd-applicationset-controller`
-- `argocd-dex-server`
-- `argocd-redis`
-
-The Pods should be Running and Ready.
-
-### 11.2 Verify the Service
-
-```bash
-kubectl get svc -n argocd
-```
-
-### 11.3 Access the dashboard
-
-We use Kubernetes port forwarding:
-
-```bash
-kubectl port-forward \
-  svc/argocd-server \
-  -n argocd \
-  8080:443
-```
-
-The dashboard is available at:
-
-`https://localhost:8080`
-
-The default local installation uses a self-signed certificate, so the browser may display a certificate warning.
-
-### 11.4 Retrieve the initial administrator password
-
-```bash
-kubectl -n argocd get secret argocd-initial-admin-secret \
-  -o jsonpath='{.data.password}' | base64 --decode
-
-echo
-```
-
-The initial username is:
-
-```text
-admin
-```
-
-For the final platform, this local authentication mechanism will be replaced or integrated with the required OIDC authentication.
-
-Administrator passwords must never be stored in the GitOps repository.
-
----
-
-## 12. Validating Argo CD synchronization
-
-### 12.1 Check the Applications
-
-```bash
-kubectl get applications -n argocd
-```
-
-The expected result is:
-
-```text
-NAME        SYNC STATUS   HEALTH STATUS
-infra-root  Synced        Healthy
-demo-app    Synced        Healthy
-```
-
-These two statuses have different meanings.
-
-**Synced**
-
-The resource configuration deployed in Kubernetes matches the desired configuration defined in Git.
-
-**Healthy**
-
-The Application resources are in an operational state according to Argo CD's health assessment.
-
-An Application can be Healthy without being Synced, or Synced without being Healthy.
-
-For our completed Phase 5 validation, both states were checked successfully.
-
-### 12.2 Check the demonstration workload
-
-```bash
-kubectl get all -n gitops-demo
-```
-
-We expect to find:
-
-- NGINX Pods.
-- An NGINX Deployment.
-- An NGINX Service.
-- A ReplicaSet.
-
-Verify the Deployment:
-
-```bash
-kubectl rollout status \
-  deployment/nginx-demo \
-  -n gitops-demo
-```
-
-### 12.3 Test NGINX
-
-```bash
-kubectl port-forward \
-  -n gitops-demo \
-  svc/nginx-demo \
-  8081:80
-```
-
-Open:
-
-`http://localhost:8081`
-
-The NGINX welcome page confirms that the Service can route traffic to the running application.
-
----
-
-## 13. Testing GitOps reconciliation
-
-Two mechanisms were included in our GitOps configuration: automatic synchronization and self-healing.
-
-### 13.1 Automatic synchronization
-
-The NGINX Deployment initially declared:
-
-```yaml
-replicas: 2
-```
-
-To test GitOps, the desired replica count can be changed to:
-
-```yaml
-replicas: 3
-```
-
-After committing and pushing this modification to the branch monitored by Argo CD, the controller detects the change and updates the Deployment.
-
-Verification:
-
-```bash
-kubectl get deployment nginx-demo \
-  -n gitops-demo
-```
-
-Expected result:
-
-```text
-NAME         READY   UP-TO-DATE   AVAILABLE
-nginx-demo   3/3     3            3
-```
-
-No manual `kubectl apply` is required.
-
-This demonstrates the principal GitOps workflow: changes are made in Git and reconciled into Kubernetes automatically.
-
-### 13.2 Self-healing
-
-The root and child Applications are configured with:
+Automatic synchronization was configured using:
 
 ```yaml
 syncPolicy:
@@ -1100,243 +307,428 @@ syncPolicy:
     selfHeal: true
 ```
 
-Self-healing allows Argo CD to correct configuration drift.
+This enables Argo CD to reconcile the cluster automatically with Git.
 
-For example, if the desired Git configuration specifies three replicas, we can intentionally modify the live Deployment:
-
-```bash
-kubectl scale deployment nginx-demo \
-  --replicas=1 \
-  -n gitops-demo
-```
-
-Argo CD eventually detects the drift and restores the desired number of replicas.
-
-This demonstrates that manually changing Kubernetes resources does not permanently override the desired configuration stored in Git.
-
-### 13.3 Automatic pruning
-
-The `prune: true` setting enables automatic deletion of managed resources removed from Git.
-
-This is useful for keeping the cluster aligned with its desired configuration.
-
-However, pruning must be used carefully with sensitive resources such as:
-
-- PersistentVolumeClaims.
-- Databases.
-- Stateful applications.
-- Critical infrastructure components.
-
-For our demonstration workload, automatic pruning is acceptable.
+The root Application was successfully bootstrapped and validated.
 
 ---
 
-## 14. Idempotency and Ansible validation
+## 6. Kustomize integration
 
-An important part of Phase 5 was verifying that the Ansible playbook could be executed repeatedly.
+Kustomize was introduced to manage reusable Kubernetes manifests and environment-specific configurations.
 
-After the initial installation, we executed:
+The demonstration workload was organized as:
+
+```text
+infrastructure/gitops/workloads/demo/
+├── base/
+│   ├── kustomization.yaml
+│   ├── namespace.yaml
+│   ├── deployment.yaml
+│   └── service.yaml
+│
+└── overlays/
+    ├── local/
+    │   └── kustomization.yaml
+    └── aws/
+        └── kustomization.yaml
+```
+
+### 6.1 Base configuration
+
+The base contains the common Kubernetes resources:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+```
+
+### 6.2 Local overlay
+
+The local overlay customizes the base for our Multipass cluster.
+
+Validated configuration:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+replicas:
+  - name: nginx-demo
+    count: 3
+
+commonAnnotations:
+  environment: local
+  managed-by: argocd-kustomize
+```
+
+### 6.3 AWS overlay
+
+An additional AWS overlay was prepared for future deployment.
+
+It allows the same application base to be reused with different replica counts, resource requests and environment-specific configuration.
+
+The AWS overlay has not yet been deployed.
+
+### 6.4 Argo CD application configuration
+
+The demonstration Application follows:
+
+```yaml
+source:
+  repoURL: https://github.com/luizanbrg/kube-local.git
+  targetRevision: dev
+  path: infrastructure/gitops/workloads/demo/overlays/local
+```
+
+Argo CD automatically detects the `kustomization.yaml` file.
+
+The following verification was executed:
 
 ```bash
+kubectl get application demo-app -n argocd \
+  -o jsonpath='{.status.sourceType}{"\n"}'
+```
+
+Actual result:
+
+```text
+Kustomize
+```
+
+This confirmed that the application was rendered through Kustomize.
+
+### 6.5 Final Kustomize validation
+
+The following command was executed:
+
+```bash
+kubectl get deployment nginx-demo -n gitops-demo \
+  -o jsonpath='{.spec.replicas}{" replicas, environment="}{.metadata.annotations.environment}{"\n"}'
+```
+
+Actual result:
+
+```text
+3 replicas, environment=local
+```
+
+The Deployment had three replicas and the annotation generated by the local Kustomize overlay.
+
+This confirmed that the Kustomize configuration was successfully deployed by Argo CD.
+
+---
+
+## 7. Enable Helm rendering inside Kustomize
+
+### 7.1 Context
+
+P2 is responsible for converting the school's Laravel application from Docker Compose to Kubernetes.
+
+A Helm chart has already been developed and tested independently.
+
+The selected integration approach uses Kustomize's `helmCharts` feature to render this chart.
+
+For this functionality, Argo CD must allow Kustomize to execute Helm rendering.
+
+By default, this functionality is not enabled.
+
+### 7.2 Required Argo CD configuration
+
+The following entry must exist in the `argocd-cm` ConfigMap:
+
+```yaml
+data:
+  kustomize.buildOptions: --enable-helm
+```
+
+This allows Argo CD's Kustomize integration to process Helm chart references.
+
+### 7.3 Ansible implementation
+
+File:
+
+`infrastructure/ansible/roles/argocd/tasks/main.yml`
+
+The following task was added immediately after the Argo CD installation task:
+
+```yaml
+- name: Enable Helm rendering in Argo CD Kustomize
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - patch
+      - configmap
+      - argocd-cm
+      - -n
+      - "{{ argocd_namespace }}"
+      - --type=merge
+      - -p
+      - '{"data":{"kustomize.buildOptions":"--enable-helm"}}'
+  register: argocd_kustomize_config
+  changed_when: "'(no change)' not in argocd_kustomize_config.stdout"
+```
+
+This updates the existing Argo CD ConfigMap without overwriting unrelated configuration entries.
+
+The patch can be reapplied during subsequent Ansible executions.
+
+### 7.4 Execute the updated playbook
+
+```bash
+cd infrastructure/ansible
+
 ansible-playbook phase5-gitops.yml
 ```
 
-The final reported result was:
+Actual final result:
 
 ```text
 PLAY RECAP
 
-localhost : ok=9 changed=1 unreachable=0 failed=0
+localhost : ok=10 changed=1 unreachable=0 failed=0
 ```
 
-### 14.1 Interpretation
+All ten tasks completed successfully.
 
-| Result | Value | Meaning |
-|---|---|---|
-| `ok` | 9 | All tasks completed successfully |
-| `changed` | 1 | One task reported a change |
-| `unreachable` | 0 | No connectivity issues |
-| `failed` | 0 | No execution failures |
-| `skipped` | 0 | No tasks skipped |
+The `Install Argo CD` task continued reporting `changed` because the current change-detection condition also matches normal server-side apply output.
 
-The following tasks reported `ok`:
+This does not by itself indicate that resources were recreated.
 
-```text
-Verify Kubernetes API connectivity
-Create Argo CD namespace
-Apply Argo CD namespace
-Wait for Argo CD CRDs to become established
-Wait for Argo CD server
-Wait for Argo CD repository server
-Wait for Argo CD application controller
-Bootstrap root GitOps Application
-```
-
-The only task that reported `changed` was:
-
-```text
-Install Argo CD
-```
-
-### 14.2 Why Argo CD installation reports `changed`
-
-The installation task uses:
+### 7.5 Verify the ConfigMap
 
 ```bash
-kubectl apply --server-side
+kubectl get configmap argocd-cm -n argocd \
+  -o go-template='{{index .data "kustomize.buildOptions"}}{{"\n"}}'
 ```
 
-The Ansible task also contains:
+Actual result:
 
-```yaml
-changed_when: >
-  'created' in argocd_install.stdout or
-  'configured' in argocd_install.stdout or
-  'serverside-applied' in argocd_install.stdout
+```text
+--enable-helm
 ```
 
-Server-side apply can return `serverside-applied` even when the submitted manifest does not introduce a meaningful configuration change.
+This confirms that the configuration is present in Argo CD.
 
-Consequently, Ansible reports the task as changed.
+### 7.6 Restart the repository server
 
-This is a limitation of the current `changed_when` detection rather than evidence that resources were unnecessarily recreated.
+The repository server was restarted to ensure it used the updated configuration.
 
-### 14.3 Idempotency conclusion
+```bash
+kubectl rollout restart deployment/argocd-repo-server -n argocd
 
-The playbook was successfully rerun without errors.
+kubectl rollout status deployment/argocd-repo-server -n argocd
+```
 
-The repeated execution did not fail or require a new cluster installation.
+Actual result:
 
-The observed result confirms that the bootstrap process is **safely rerunnable under the tested conditions**.
+```text
+deployment.apps/argocd-repo-server restarted
 
-However, Ansible's change reporting is not perfectly idempotent because it does not accurately distinguish all no-op server-side apply operations.
+deployment "argocd-repo-server" successfully rolled out
+```
 
-Improving change detection is a possible future enhancement, but it is not required for the current phase.
+A second ConfigMap verification returned:
+
+```text
+--enable-helm
+```
+
+The restart succeeded and the setting remained configured.
+
+### 7.7 Result and limitations
+
+Helm rendering is now enabled for Kustomize through Argo CD.
+
+This prepares the platform for the application's future `helmCharts` configuration.
+
+However, the actual Laravel chart and its MySQL dependency have not yet been validated through Argo CD.
+
+In particular, the OCI dependency retrieval and chart-rendering behavior must be tested when P2's application GitOps configuration is integrated.
+
+The option also applies globally to Kustomize builds using the default Argo CD configuration, so access to GitOps configuration must remain controlled.
 
 ---
 
-## 15. Troubleshooting reference
+## 8. Final GitOps validation
 
-### 15.1 Argo CD Application remains `Unknown`
-
-Command:
+The following command was used:
 
 ```bash
 kubectl get applications -n argocd
 ```
 
-Possible output:
+Actual result:
 
 ```text
-NAME         SYNC STATUS   HEALTH STATUS
-infra-root   Unknown       Healthy
+NAME        SYNC STATUS   HEALTH STATUS
+demo-app    Synced        Healthy
+infra-root  Synced        Healthy
 ```
 
-This generally means Argo CD cannot determine whether the live state matches Git.
+Both applications were synchronized and healthy.
 
-Possible causes include:
+Additional checks established that:
 
-- Repository connectivity problems.
-- Incorrect repository URL.
-- Incorrect Git branch.
-- Incorrect manifest path.
-- Repository authentication problems.
-- Repository server errors.
+- The root Application was operating correctly.
+- The demo Application was deployed through Kustomize.
+- The local overlay was correctly applied.
+- The NGINX Deployment had three replicas.
+- The repository server restarted successfully.
+- The Argo CD ConfigMap contained `--enable-helm`.
+- The extended Ansible playbook executed without failures.
 
-Inspect:
-
-```bash
-kubectl describe application infra-root -n argocd
-```
-
-Check the repository server:
-
-```bash
-kubectl logs \
-  -n argocd \
-  deployment/argocd-repo-server \
-  --tail=100
-```
-
-### 15.2 GitHub TLS handshake timeout
-
-A problem encountered during our project was a TLS handshake timeout when Argo CD attempted to access GitHub.
-
-This differs from an authentication error.
-
-A TLS handshake timeout generally indicates a connectivity or TLS negotiation problem.
-
-Potential causes include:
-
-- DNS resolution issues.
-- Network routing problems.
-- Firewall restrictions.
-- Proxy configuration problems.
-- TLS connectivity failures.
-
-Useful diagnostics:
-
-```bash
-kubectl get pods -n argocd -o wide
-
-kubectl logs \
-  -n argocd \
-  deployment/argocd-repo-server \
-  --tail=100
-```
-
-The repository server's ability to reach GitHub is essential because Argo CD retrieves the desired configuration directly from the remote repository.
-
-### 15.3 Incorrect repository path
-
-An Application can point to the correct repository while still referencing a nonexistent directory.
-
-For example:
-
-```yaml
-path: infrastructure/gitops/applications
-```
-
-Argo CD expects this exact path to exist within the selected Git revision.
-
-The correct path depends on the structure that was actually pushed to GitHub, not the local path on macOS.
-
-### 15.4 Incorrect Git branch
-
-The field:
-
-```yaml
-targetRevision: dev
-```
-
-tells Argo CD to follow the `dev` branch.
-
-If the manifests were only pushed to another branch, Argo CD will not see those changes.
-
-This is particularly important because our project uses multiple remotes and feature branches.
-
-### 15.5 Argo CD Pods are not ready
-
-Check:
-
-```bash
-kubectl get pods -n argocd
-kubectl get events -n argocd --sort-by=.lastTimestamp
-```
-
-For more details:
-
-```bash
-kubectl describe pod <pod-name> -n argocd
-```
-
-Potential causes include resource shortages, failed container image pulls, Pod scheduling issues and networking problems.
+**Phase 5 validation status: Successful.**
 
 ---
 
-## 16. AWS portability
+## 9. Important technical decisions
 
-Although Phase 5 was implemented locally, the configuration was designed for future deployment on AWS EC2 instances.
+### 9.1 Infrastructure and application separation
 
-The same overall architecture can be reused:
+The team will maintain two distinct GitOps directories within the same repository.
 
+P1 owns the infrastructure GitOps deployment mechanism.
+
+P2 owns the application GitOps manifests.
+
+### 9.2 Reuse the existing Helm chart
+
+P2 has already implemented a Helm chart for Laravel and MySQL.
+
+The future application Kustomize configuration will use the existing chart rather than duplicate its logic unnecessarily.
+
+### 9.3 Avoid conflicting deployment tools
+
+The same application must not be independently deployed through Helm and Argo CD into the same environment without a clear resource-ownership strategy.
+
+For GitOps deployment, Argo CD will reconcile the desired manifests generated using Kustomize and Helm.
+
+### 9.4 Keep the bootstrap reproducible
+
+The Argo CD installation and Helm-rendering configuration are integrated into Ansible.
+
+The bootstrap should be reproducible when creating a new cluster, including the future AWS environment.
+
+### 9.5 Future AWS deployment
+
+The shared AWS infrastructure consists of three EC2 `t4g.medium` instances using ARM64 processors and Amazon Linux.
+
+The existing local automation must be adapted to this operating system and environment before deployment.
+
+Application images must support ARM64.
+
+---
+
+## 10. Phase 5 results
+
+The following objectives have been completed:
+
+- [x] Argo CD installation automated through Ansible.
+- [x] Root Application created.
+- [x] App of Apps architecture configured.
+- [x] Infrastructure GitOps synchronization validated.
+- [x] Automatic sync, pruning and self-healing configured.
+- [x] Kustomize base and overlays implemented for the demo.
+- [x] Argo CD Kustomize detection verified.
+- [x] NGINX Kustomize deployment validated.
+- [x] Helm rendering enabled through `argocd-cm`.
+- [x] Updated Ansible playbook executed successfully.
+- [x] Repository server restarted and verified.
+- [x] Existing Argo CD Applications confirmed Synced and Healthy.
+
+---
+
+## 11. Next phase — Phase 5.1: Sealed Secrets
+
+The next phase will focus on managing Kubernetes Secrets securely through GitOps.
+
+P1 is responsible for:
+
+1. Installing the Sealed Secrets controller in the `sealed-secrets` namespace.
+2. Integrating the controller into infrastructure GitOps.
+3. Installing and validating the `kubeseal` client.
+4. Testing secret encryption and automatic decryption.
+5. Automating secure backup of the controller's sealing private keys using Ansible.
+6. Protecting backup material using an approved encryption mechanism.
+7. Validating restoration of the original key on a recreated controller.
+8. Documenting the procedure for AWS cluster reconstruction.
+
+The private sealing keys must never be committed to Git in plaintext.
+
+This phase will enable P2 to store encrypted application secrets safely in the shared GitOps repository.
+
+---
+
+## 12. Application integration after Phase 5.1
+
+After Sealed Secrets is operational, P1 and P2 can integrate the actual application.
+
+### P2 responsibilities
+
+- Finalize `application/gitops/` using Kustomize bases and local/AWS overlays.
+- Reuse the existing Helm chart through `helmCharts`.
+- Prepare application and MySQL SealedSecrets.
+- Complete automatic Laravel database migrations.
+- Prepare application and MySQL images in the private GHCR registry.
+- Validate MySQL persistence and application configuration.
+
+### P1 responsibilities
+
+- Create the Argo CD Application pointing to `application/gitops/`.
+- Integrate the Application definition into the existing App of Apps.
+- Confirm that Kustomize can render the Helm chart and its MySQL dependency.
+- Coordinate the required Secret and storage prerequisites.
+- Validate synchronization and health through Argo CD.
+- Support testing of the application deployment in the local Kubernetes cluster.
+- Reproduce the integration on AWS after the cluster is ready.
+
+### Required application deployment sequence
+
+```text
+Argo CD available
+       |
+       v
+Sealed Secrets controller
+       |
+       v
+Application secrets available
+       |
+       v
+MySQL storage + database
+       |
+       v
+Database migration Job
+       |
+       v
+Laravel application
+       |
+       v
+GitOps sync and health verification
+```
+
+Dependencies and application readiness must be explicitly tested; this sequence is the intended installation order, not a guarantee of synchronization ordering by itself.
+
+The local integration should be validated before the AWS migration whenever possible.
+
+---
+
+## 13. Conclusion
+
+Phase 5 established a functional and reproducible GitOps foundation using Ansible, Argo CD and Kustomize.
+
+It also extended Argo CD to support rendering Helm charts from Kustomize, as required for the Laravel application's integration.
+
+The infrastructure is now capable of managing Kubernetes resources declaratively through Git and is prepared for the next security and application integration stages.
+
+**Phase 5 — Completed and validated.**
+
+**Next: Phase 5.1 — Sealed Secrets controller, secure key backup and restoration.**
