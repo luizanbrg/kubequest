@@ -1,0 +1,133 @@
+---
+- name: Phase 5.1 - Backup Sealed Secrets keys
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    sealed_namespace: sealed-secrets
+
+    backup_dir: >-
+      {{ lookup('env', 'HOME') }}/.local/share/kubequest-backups
+
+    vault_password_file: >-
+      {{ lookup('env', 'HOME') }}/.config/kubequest/vault-password
+
+    backup_timestamp: >-
+      {{ lookup('pipe', 'date -u +%Y%m%dT%H%M%SZ') }}
+
+    backup_file: >-
+      {{ backup_dir }}/sealed-secrets-keys-{{ backup_timestamp }}.vault
+
+  tasks:
+    - name: Ensure protected backup directory exists
+      ansible.builtin.file:
+        path: "{{ backup_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Check that the Vault password file exists
+      ansible.builtin.stat:
+        path: "{{ vault_password_file }}"
+      register: vault_password_stat
+
+    - name: Require Vault password
+      ansible.builtin.assert:
+        that:
+          - vault_password_stat.stat.exists
+        fail_msg: "Vault password file is missing."
+
+    - name: Read sealing-key Secret names
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - get
+          - secrets
+          - -n
+          - "{{ sealed_namespace }}"
+          - -l
+          - sealedsecrets.bitnami.com/sealed-secrets-key
+          - -o
+          - name
+      register: key_names
+      changed_when: false
+
+    - name: Verify keys exist
+      ansible.builtin.assert:
+        that:
+          - key_names.stdout_lines | length > 0
+        fail_msg: "No sealing keys found."
+
+    - name: Create temporary protected file
+      ansible.builtin.tempfile:
+        state: file
+        prefix: kubequest-sealing-keys-
+      register: temporary_backup
+
+    - name: Export and encrypt sealing keys
+      block:
+        - name: Export sanitized Kubernetes Secrets
+          ansible.builtin.shell: |
+            set -o pipefail
+            kubectl get secrets \
+              -n "{{ sealed_namespace }}" \
+              -l sealedsecrets.bitnami.com/sealed-secrets-key \
+              -o json |
+            jq '{
+              apiVersion: "v1",
+              kind: "List",
+              items: [
+                .items[] |
+                {
+                  apiVersion: "v1",
+                  kind: "Secret",
+                  metadata: {
+                    name: .metadata.name,
+                    namespace: .metadata.namespace,
+                    labels: .metadata.labels
+                  },
+                  type: .type,
+                  data: .data
+                }
+              ]
+            }'
+          args:
+            executable: /bin/bash
+          register: exported_keys
+          changed_when: false
+          no_log: true
+
+        - name: Write temporary key backup
+          ansible.builtin.copy:
+            content: "{{ exported_keys.stdout }}"
+            dest: "{{ temporary_backup.path }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Encrypt backup using Ansible Vault
+          ansible.builtin.command:
+            argv:
+              - ansible-vault
+              - encrypt
+              - --vault-password-file
+              - "{{ vault_password_file }}"
+              - --output
+              - "{{ backup_file }}"
+              - "{{ temporary_backup.path }}"
+          no_log: true
+
+        - name: Restrict encrypted backup permissions
+          ansible.builtin.file:
+            path: "{{ backup_file }}"
+            mode: "0600"
+
+      always:
+        - name: Remove temporary unencrypted backup
+          ansible.builtin.file:
+            path: "{{ temporary_backup.path }}"
+            state: absent
+          no_log: true
+
+    - name: Display backup location
+      ansible.builtin.debug:
+        msg: "Encrypted backup created: {{ backup_file }}"
