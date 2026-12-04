@@ -17,6 +17,7 @@ __pycache__/
 *.vault
 vault-password*
 *.pem
+!/infrastructure/gitops/sealed-secrets/certificates/local-public.pem
 *.key
 id_rsa
 id_ed25519
