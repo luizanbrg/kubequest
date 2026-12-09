@@ -87,7 +87,9 @@ Ces commandes **modifient** le cluster.
 | `kubectl -n kubequest-app rollout status deployment kubequest-app` | Suit l'avancement d'un déploiement jusqu'à la fin |
 | `kubectl apply -f <test.yaml>` puis `kubectl -n kubequest-app delete pod <nom>` | Lance puis supprime un pod de test temporaire (ex. pod qui appelle l'app en continu pendant une mise à jour) |
 | `kubectl -n kubequest-app delete pod <nom-du-pod>` | Supprime un pod ; Kubernetes en recrée un automatiquement |
-| `kubectl -n kubequest-app exec deploy/kubequest-app -- php artisan migrate --force` | Lance une commande dans un pod de l'app (ici : créer les tables) |
+| `kubectl -n kubequest-app exec deploy/kubequest-app -- php artisan migrate --force` | Lance une commande dans un pod de l'app (ici : créer les tables à la main ; normalement fait par le Job de migration) |
+| `kubectl -n kubequest-app get jobs` | État du Job de migration (`COMPLETIONS 1/1` = tables à jour) |
+| `kubectl -n kubequest-app logs job/kubequest-app-migrate` | Ce qu'a fait le Job de migration (`Migrated: …` ou `Nothing to migrate.`) |
 
 ## 6. Redémarrer et vérifier que tout est appliqué
 
@@ -116,7 +118,7 @@ Ces commandes **modifient** le cluster.
 | `kubectl -n kubequest-app rollout restart deployment kubequest-app` | Recrée les pods de l'app un par un, sans coupure |
 | `kubectl -n kubequest-app rollout restart statefulset kubequest-app-mysql` | Redémarre MySQL (coupure de quelques dizaines de secondes, les données sont conservées) |
 | `kubectl -n kubequest-app rollout status deployment kubequest-app` | Attend la fin du redémarrage et indique s'il a réussi |
-| `kubectl -n kubequest-app wait --for=condition=Ready pod -l app.kubernetes.io/instance=kubequest-app --timeout=180s` | Attend que **tous** les pods (app + MySQL) soient prêts ; échoue au bout de 3 min sinon |
+| `kubectl -n kubequest-app wait --for=condition=Ready pod -l app.kubernetes.io/instance=kubequest-app --field-selector=status.phase=Running --timeout=180s` | Attend que **tous** les pods (app + MySQL) soient prêts ; échoue au bout de 3 min sinon. `--field-selector` ignore les pods terminés (`Completed` : Job de migration, test Helm), qui ne sont jamais « prêts » |
 
 ### Repartir de zéro
 
@@ -126,8 +128,9 @@ Ces commandes **modifient** le cluster.
 |---|---|
 | `helm uninstall kubequest-app -n kubequest-app` | Supprime l'app et MySQL. **Le volume de la base est conservé** (protection Kubernetes) |
 | `kubectl -n kubequest-app delete pvc data-kubequest-app-mysql-0` | ⚠️ Supprime **définitivement** les données de la base |
+| `kubectl -n kubequest-app delete job kubequest-app-migrate` | Supprime le dernier Job de migration (non supprimé par `helm uninstall`, car c'est un hook ; sinon il est remplacé au prochain déploiement) |
 
-Ensuite, réinstaller avec les commandes de [application.md](application.md#commandes) (Secrets, `helm upgrade --install`, migrations).
+Ensuite, réinstaller avec les commandes de [application.md](application.md#commandes) (Secrets, puis `helm upgrade --install` : les tables sont créées automatiquement).
 
 ## 7. Secrets
 
