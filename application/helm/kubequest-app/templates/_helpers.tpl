@@ -53,6 +53,24 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+Labels of the migration Job.
+Its "name" ends with "-migrate": the Service selects pods by name + instance,
+so it never sends user traffic to the Job pod.
+*/}}
+{{- define "kubequest-app.migrationLabels" -}}
+helm.sh/chart: {{ include "kubequest-app.chart" . }}
+app.kubernetes.io/name: {{ include "kubequest-app.name" . }}-migrate
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: migration
+{{- if .Chart.AppVersion }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+{{- end }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+# Required by admission policy 04-labels
+app.kubernetes.io/part-of: kubequest
+{{- end }}
+
+{{/*
 Create the name of the service account to use
 */}}
 {{- define "kubequest-app.serviceAccountName" -}}

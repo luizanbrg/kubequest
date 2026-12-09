@@ -1,0 +1,70 @@
+{{- if .Values.migration.enabled }}
+# Creates / updates the MySQL tables ("php artisan migrate") automatically.
+# Replaces the manual "kubectl exec ... php artisan migrate --force".
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "kubequest-app.fullname" . }}-migrate
+  labels:
+    {{- include "kubequest-app.migrationLabels" . | nindent 4 }}
+  annotations:
+    # Helm: run after "helm install" and after every "helm upgrade"
+    "helm.sh/hook": post-install,post-upgrade
+    # Helm: delete the previous Job just before creating the new one
+    # (the last Job stays visible, so its logs can be read)
+    "helm.sh/hook-delete-policy": before-hook-creation
+    # Argo CD: run DURING the sync, at the same time as the app and MySQL.
+    # Not after ("PostSync"): Argo CD would wait for the app pods to be ready,
+    # but they need the tables to be ready -> it would wait forever.
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  # Give up if the tables are still not created after this delay
+  activeDeadlineSeconds: {{ .Values.migration.activeDeadlineSeconds }}
+  backoffLimit: {{ .Values.migration.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubequest-app.migrationLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "kubequest-app.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Same security rules as the app (admission policy 01-non-root)
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          # Same image as the app: it already contains Laravel and its migrations
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # MySQL may still be starting: retry every 5 s until it answers.
+          # "migrate" only creates the missing tables: running it again is safe.
+          command: ["sh", "-c"]
+          args:
+            - |
+              until php artisan migrate --force; do
+                echo "MySQL is not ready yet, new try in 5 s..."
+                sleep 5
+              done
+          # Same settings and secrets as the app (DB_HOST, DB_PASSWORD...)
+          envFrom:
+            - configMapRef:
+                name: {{ include "kubequest-app.fullname" . }}-config
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+          # Required by admission policy 02-resources
+          {{- with .Values.migration.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

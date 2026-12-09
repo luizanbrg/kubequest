@@ -100,7 +100,7 @@ L'archive fournie ne contenait **aucun fichier caché** (fichiers commençant pa
 - Port du conteneur : **8080** → à utiliser dans le chart Helm (`containerPort`, Service, probes).
 
 - `APP_KEY` de l'archive d'origine considérée comme exposée → nouvelle clé générée.
-- Migration (`php artisan migrate`) : à lancer **une seule fois**, via un Job, avant le démarrage de l'app.
+- Migration (`php artisan migrate`) : lancée automatiquement par un **Job** à chaque installation / mise à jour (voir [Création automatique des tables](#création-automatique-des-tables-job-de-migration)).
 - L'app ne stocke rien localement → plusieurs replicas possibles.
 - Le compteur sert de preuve de persistance : sa valeur doit survivre au redémarrage du pod MySQL.
 
@@ -123,6 +123,7 @@ flowchart LR
         svcdb --> db["Pod MySQL<br/>StatefulSet, 1 replica"]
         secdb[("Secret<br/>kubequest-mysql-secrets")] -.-> db
         db --> pvc[("Volume persistant 2Gi<br/>local-path en local, EFS sur AWS")]
+        job["Job kubequest-app-migrate<br/>crée les tables puis s'arrête"] -->|"php artisan migrate"| svcdb
     end
 ```
 
@@ -130,6 +131,7 @@ flowchart LR
 - **2 pods de l'app**, **sur 2 nodes différents** (anti-affinité) : si un pod ou une machine tombe, l'autre continue de servir.
 - **ConfigMap / Secrets** : la configuration et les mots de passe sont **hors de l'image**.
 - **MySQL** : chart officiel Bitnami ; ses données sont sur un **volume persistant** qui survit aux redémarrages.
+- **Job de migration** : crée les tables de la base tout seul, puis s'arrête (`Completed`).
 
 ### Base de données : chart officiel Bitnami
 
@@ -179,17 +181,40 @@ kubectl -n kubequest-app create secret generic kubequest-mysql-secrets \
   --from-literal=mysql-replication-password="$(openssl rand -base64 24)"
 unset APP_PWD
 
-# 3. Installer (ou mettre à jour) l'app + MySQL
+# 3. Installer (ou mettre à jour) l'app + MySQL.
+#    Les tables sont créées automatiquement par le Job de migration :
+#    la commande attend la fin du Job (1 à 2 min à la première installation).
 helm upgrade --install kubequest-app . -n kubequest-app
 
-# 4. Créer les tables (une fois MySQL prêt)
-kubectl -n kubequest-app exec deploy/kubequest-app -- php artisan migrate --force
-
-# 5. Tester (le port 8080 local est pris par le load balancer k3d)
+# 4. Tester (le port 8080 local est pris par le load balancer k3d)
 kubectl -n kubequest-app port-forward svc/kubequest-app 8090:80
 curl -s localhost:8090/api/counter/add
 curl -s localhost:8090/api/counter/count
 ```
+
+### Création automatique des tables (Job de migration)
+
+L'application a besoin de ses tables MySQL (dont `counters`). Elles sont créées par un **Job** :
+un pod qui fait **une tâche puis s'arrête**, au lieu de tourner en continu.
+
+| Question | Réponse |
+|---|---|
+| Que fait-il ? | `php artisan migrate --force` : crée les tables **manquantes** (relancer ne casse rien) |
+| Quand ? | Après chaque `helm install` / `helm upgrade` (hook Helm), et pendant chaque synchronisation ArgoCD |
+| Et si MySQL démarre encore ? | Il réessaie toutes les 5 s ; il abandonne au bout de 5 min |
+| Quelle image ? | Celle de l'app : elle contient déjà Laravel et ses migrations |
+| Le Service lui envoie-t-il des visiteurs ? | Non : son label `app.kubernetes.io/name` est `kubequest-app-migrate`, différent de celui de l'app |
+| Règles du cluster ? | Mêmes règles que l'app : non-root (uid 33), requests/limits, labels |
+
+Pourquoi pendant la synchronisation ArgoCD, et pas après ? « Après » signifie qu'ArgoCD attend que l'app soit prête.
+Or l'app n'est prête qu'une fois les tables créées : ArgoCD attendrait sans fin.
+
+```bash
+kubectl -n kubequest-app get jobs                          # COMPLETIONS 1/1 = tables à jour
+kubectl -n kubequest-app logs job/kubequest-app-migrate    # ce que le Job a fait
+```
+
+Réglages dans `values.yaml`, bloc `migration:` (`enabled`, délai maximum, CPU / mémoire).
 
 ### Test de persistance (2026-11-16)
 
@@ -276,6 +301,8 @@ reçoit jamais de trafic, et l'ancienne version reste en service jusqu'au retour
 | Version défaillante | `helm upgrade kubequest-app . -n kubequest-app --set readinessProbe.httpGet.path=/page-qui-nexiste-pas` | Nouveau pod bloqué en `0/1`, les 2 anciens restent `1/1` ; après 3 min : `ProgressDeadlineExceeded` ✅ |
 | Trafic pendant les 2 tests ci-dessus | Pod de test, ~10 min | **895 requêtes, 895 réponses `200`**, zéro erreur ✅ |
 | Retour en arrière | `helm rollback kubequest-app 6 -n kubequest-app` | Pod défaillant supprimé, nouvelle révision 8 « Rollback to 6 » ✅ |
+| Installation de zéro (base vide), sans `kubectl exec` | `helm uninstall`, suppression du PVC MySQL, puis `helm upgrade --install` | Job `Complete 1/1` en 30 s : il attend MySQL, puis crée les 5 tables ; app `1/1`, `helm test` réussi ✅ |
+| Nouvelle mise à jour | `helm upgrade kubequest-app . -n kubequest-app` | Job relancé : `Nothing to migrate.` ✅ |
 
 La policy 03 (images GHCR uniquement) n'est pas encore appliquée en local : les images de l'app
 et de MySQL seront poussées dans le registry au passage sur AWS.
@@ -311,7 +338,10 @@ Lire un `STATUS` :
 | Symptôme | Cause | Solution |
 |---|---|---|
 | ✅ Logs : `getaddrinfo for mysql failed` | L'app ne trouve pas MySQL : base absente ou `DB_HOST` incorrect | Vérifier que le pod `kubequest-app-mysql-0` existe et que `DB_HOST` vaut `<release>-mysql` |
-| ✅ Logs : `SQLSTATE[42S02] Table 'app_database.counters' doesn't exist` | Les migrations n'ont pas été lancées | `kubectl -n kubequest-app exec deploy/kubequest-app -- php artisan migrate --force` |
+| ✅ Logs : `SQLSTATE[42S02] Table 'app_database.counters' doesn't exist` | Le Job de migration n'a pas (encore) réussi | `kubectl -n kubequest-app logs job/kubequest-app-migrate`. Dépannage manuel : `kubectl -n kubequest-app exec deploy/kubequest-app -- php artisan migrate --force` |
+| ✅ Logs du Job : `SQLSTATE[HY000] [2002] Connection refused` puis `MySQL is not ready yet` | MySQL démarre encore | Normal : le Job réessaie toutes les 5 s, jusqu'à `Migrated` |
+| Job en échec : `DeadlineExceeded`, ou `helm upgrade` bloqué puis en erreur | MySQL n'a pas répondu en 5 min | Vérifier `kubequest-app-mysql-0` (`describe pod`, `logs`), puis relancer `helm upgrade` : un nouveau Job remplace l'ancien |
+| ✅ `helm upgrade` : `chart file "…" is larger than the maximum file size` | Commande lancée depuis le mauvais dossier : `.` désigne le dossier courant | `cd application/helm/kubequest-app`, vérifier avec `ls` (`Chart.yaml` doit apparaître), relancer |
 | Logs : `SQLSTATE[HY000] [1045] Access denied for user` | Le mot de passe de l'app (`DB_PASSWORD`) est différent de celui de MySQL (`mysql-password`) | Remettre la même valeur dans les deux Secrets. ⚠️ MySQL n'enregistre le mot de passe **qu'à la première création du volume** : changer le Secret ensuite ne change pas le mot de passe en base |
 | ✅ `kubectl exec` échoue : `container not found` | Le pod est en `CrashLoopBackOff`, aucun conteneur ne tourne au moment de la commande | `kubectl -n kubequest-app rollout restart deployment kubequest-app`, puis relancer la commande dès que le pod est `Running` |
 | ✅ `port-forward` : `bind: address already in use` | Le port local est déjà pris (en local, `8080` est utilisé par le load balancer k3d) | Utiliser un autre port : `port-forward svc/kubequest-app 8090:80` |
@@ -336,5 +366,5 @@ Lire un `STATUS` :
 - [x] Deployment : replicas, probes, resources, labels, non-root
 - [x] Anti-affinité : replicas sur des nodes différents
 - [x] Stratégie RollingUpdate (mise à jour sans coupure, version défaillante bloquée)
-- [ ] Migrations via un Job (au lieu de `kubectl exec`)
+- [x] Migrations via un Job (au lieu de `kubectl exec`)
 - [ ] Déploiement GitOps (ArgoCD)

@@ -212,6 +212,22 @@ config:
 # Secret created outside the chart (kubectl now, SealedSecret later): never in Git
 existingSecret: kubequest-app-secrets
 
+# Database migration Job (templates/migration-job.yaml):
+# creates the MySQL tables automatically after each install / upgrade / Argo CD sync.
+migration:
+  enabled: true
+  # Stop trying after 5 min (MySQL's first start takes about 1-2 min)
+  activeDeadlineSeconds: 300
+  backoffLimit: 1
+  # Required by admission policy 02-resources
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
 # ---------------------------------------------------------------
 # MySQL database (official Bitnami chart, see Chart.yaml dependencies)
 # ---------------------------------------------------------------
