@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "kubequest-app.fullname" . }}
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kubequest-app.labels" . | nindent 4 }}
 spec:

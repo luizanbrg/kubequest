@@ -1,0 +1,7 @@
+# AWS cluster.
+# TODO: EFS StorageClass for MySQL, HTTPS Ingress, secrets sealed with the AWS certificate.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base

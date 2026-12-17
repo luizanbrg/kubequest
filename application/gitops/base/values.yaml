@@ -1,0 +1,7 @@
+# Settings deployed by Argo CD. Everything not listed here keeps the default
+# value of the chart (application/helm/kubequest-app/values.yaml).
+# To release a new version: change the tag here, commit, merge.
+replicaCount: 2
+
+image:
+  tag: "0.1.0"
