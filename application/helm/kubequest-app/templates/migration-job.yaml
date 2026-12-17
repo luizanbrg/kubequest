@@ -5,6 +5,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ include "kubequest-app.fullname" . }}-migrate
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kubequest-app.migrationLabels" . | nindent 4 }}
   annotations:

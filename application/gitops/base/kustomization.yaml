@@ -1,0 +1,23 @@
+# Common part of every environment (local and AWS).
+# Argo CD renders it with "kustomize build --enable-helm".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: kubequest-app
+
+resources:
+  - namespace.yaml
+
+# Reuse our Helm chart (application/helm/kubequest-app) instead of copying its YAML here
+helmGlobals:
+  chartHome: ../../helm
+
+helmCharts:
+  - name: kubequest-app
+    releaseName: kubequest-app
+    namespace: kubequest-app
+    # Required: kustomize refuses to read the chart's own values.yaml (outside this folder).
+    # Helm still applies it as defaults; this file only overrides it.
+    valuesFile: values.yaml
+    # The "helm test" pod is for manual use only
+    skipTests: true
