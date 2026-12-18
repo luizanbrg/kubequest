@@ -1,0 +1,143 @@
+# kube-prometheus-stack (chart officiel prometheus-community), réglé pour 3 nodes ARM64 à 4 Go.
+# Toutes les images du chart sont multi-arch (amd64 + arm64).
+
+# kubeadm : ces composants n'exposent leurs métriques que sur 127.0.0.1 du control plane.
+# Les laisser activés déclencherait des alertes "...Down" permanentes et fausses.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+
+prometheus:
+  prometheusSpec:
+    # Rétention courte : peu de RAM et de disque
+    retention: 2d
+    retentionSize: 1GB
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    # Lire les ServiceMonitor / PrometheusRule de tous les namespaces, pas seulement ceux du chart
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        cpu: 500m
+        memory: 900Mi
+    # Pas de volume : la TSDB sur NFS (EFS) est déconseillée et 2 jours de métriques suffisent
+
+alertmanager:
+  alertmanagerSpec:
+    retention: 48h
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 100m
+        memory: 64Mi
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  prometheusConfigReloader:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 48Mi
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 96Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 24Mi
+    limits:
+      cpu: 250m
+      memory: 64Mi
+
+grafana:
+  # Mot de passe admin dans un Secret (SealedSecret sur AWS), jamais dans Git
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  # Mesuré : ~250 Mi au repos avec 3 datasources (testé sur kind) -> marge jusqu'à 384 Mi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      cpu: 300m
+      memory: 384Mi
+  sidecar:
+    # Les sidecars lisent les ConfigMaps de tout le cluster au démarrage : 96Mi -> OOMKilled (testé)
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 192Mi
+    # Les datasources (ex. Loki) et dashboards sont ajoutés par des ConfigMaps labellisées
+    datasources:
+      enabled: true
+    dashboards:
+      enabled: true
+      searchNamespace: ALL
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-production
+    hosts:
+      - grafana.3.120.212.20.sslip.io
+    tls:
+      - secretName: grafana-tls
+        hosts:
+          - grafana.3.120.212.20.sslip.io
+  grafana.ini:
+    server:
+      root_url: https://grafana.3.120.212.20.sslip.io
+    # OIDC via dex (P3). À passer à enabled: true quand dex est en ligne ;
+    # le client secret vient du Secret grafana-oidc (variable GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET).
+    auth.generic_oauth:
+      enabled: false
+      name: Keycloak (dex)
+      allow_sign_up: true
+      client_id: grafana
+      scopes: openid profile email groups
+      auth_url: https://dex.3.120.212.20.sslip.io/auth
+      token_url: https://dex.3.120.212.20.sslip.io/token
+      api_url: https://dex.3.120.212.20.sslip.io/userinfo
+      role_attribute_path: "contains(groups[*], 'kubequest-admins') && 'Admin' || 'Viewer'"
