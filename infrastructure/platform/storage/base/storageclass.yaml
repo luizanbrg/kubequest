@@ -1,0 +1,13 @@
+# StorageClass "efs" : volumes statiques sur l'EFS du groupe.
+# Pas de provisionnement automatique (le driver EFS CSI demande des droits IAM qu'on n'a pas) :
+# chaque PersistentVolume est déclaré à la main dans ce dossier.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: efs
+  labels:
+    app.kubernetes.io/name: efs-storage
+    app.kubernetes.io/part-of: kubequest
+provisioner: kubernetes.io/no-provisioner
+reclaimPolicy: Retain
+volumeBindingMode: Immediate

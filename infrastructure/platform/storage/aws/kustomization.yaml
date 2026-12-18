@@ -1,0 +1,7 @@
+# Cluster AWS : volumes NFS vers l'EFS du groupe (fs-017b7f7344d19535f, eu-central-1).
+# Avant le premier déploiement : lancer infrastructure/ansible/platform-efs.yml
+# (crée les dossiers sur l'EFS avec le bon propriétaire).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base

@@ -1,0 +1,62 @@
+---
+# Prépare l'EFS pour les volumes Kubernetes (infrastructure/platform/storage).
+# - client NFS sur tous les nodes (kubelet monte les PV NFS lui-même)
+# - dossiers /kubequest/mysql et /kubequest/backups sur l'EFS, propriétaire 1001
+#   (UID de MySQL Bitnami ; Kubernetes n'applique pas fsGroup sur un volume NFS)
+# À lancer après le cluster, avant le premier déploiement de MySQL :
+#   ansible-playbook platform-efs.yml
+- name: Install the NFS client on every node
+  hosts: kubernetes
+  become: true
+
+  tasks:
+    - name: Install nfs-utils (Amazon Linux / RHEL)
+      ansible.builtin.package:
+        name: nfs-utils
+        state: present
+      when: ansible_facts['os_family'] == 'RedHat'
+
+    - name: Install nfs-common (Ubuntu / Debian)
+      ansible.builtin.apt:
+        name: nfs-common
+        state: present
+        update_cache: true
+      when: ansible_facts['os_family'] == 'Debian'
+
+- name: Create the Kubernetes folders on the EFS
+  hosts: control_plane
+  become: true
+
+  vars:
+    efs_mount_point: /mnt/efs
+    efs_dns: fs-017b7f7344d19535f.efs.eu-central-1.amazonaws.com
+    efs_uid: 1001
+    efs_folders:
+      - kubequest/mysql
+      - kubequest/backups
+
+  tasks:
+    # Sur AWS l'EFS est déjà monté sur /mnt/efs (guide TrackIt) ; sinon on le monte.
+    - name: Check that the EFS is mounted
+      ansible.builtin.command: mountpoint -q {{ efs_mount_point }}
+      register: efs_mounted
+      changed_when: false
+      failed_when: false
+
+    - name: Mount the EFS when it is not mounted yet
+      ansible.posix.mount:
+        src: "{{ efs_dns }}:/"
+        path: "{{ efs_mount_point }}"
+        fstype: nfs4
+        opts: nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport,_netdev
+        state: mounted
+      when: efs_mounted.rc != 0
+
+    - name: Create the folders owned by the MySQL user
+      ansible.builtin.file:
+        path: "{{ efs_mount_point }}/{{ item }}"
+        state: directory
+        owner: "{{ efs_uid }}"
+        group: "{{ efs_uid }}"
+        mode: "0750"
+      loop: "{{ efs_folders }}"
