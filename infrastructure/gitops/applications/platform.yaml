@@ -1,0 +1,66 @@
+# Briques "plateforme" (P4) installées par Argo CD, dans l'ordre des sync-waves :
+#   -1 : stockage EFS et admission policies (avant les workloads qu'elles concernent)
+#    1 : CronJob de sauvegarde MySQL (une fois le stockage en place)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-storage
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/luizanbrg/kubequest.git
+    targetRevision: dev
+    path: infrastructure/platform/storage/aws
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      # Pas de prune : un PV supprimé par erreur ne doit jamais emporter les données
+      prune: false
+      selfHeal: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-admission-policies
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/luizanbrg/kubequest.git
+    targetRevision: dev
+    path: infrastructure/platform/admission-policies
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-mysql-backup
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/luizanbrg/kubequest.git
+    targetRevision: dev
+    path: infrastructure/platform/backup/aws
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kubequest-app
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
