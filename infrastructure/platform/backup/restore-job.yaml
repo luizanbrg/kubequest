@@ -1,0 +1,70 @@
+# Restauration MANUELLE d'une sauvegarde (jamais appliquée par Argo CD).
+# 1. Choisir le fichier :  kubectl logs -n kubequest-app job/<dernier job de backup>   (liste en fin de log)
+# 2. Remplacer BACKUP_FILE ci-dessous, puis :  kubectl apply -f infrastructure/platform/backup/restore-job.yaml
+# 3. Suivre :  kubectl logs -n kubequest-app job/mysql-restore -f
+# 4. Nettoyer : kubectl delete job -n kubequest-app mysql-restore
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mysql-restore
+  namespace: kubequest-app
+  labels: &labels
+    app.kubernetes.io/name: mysql-restore
+    app.kubernetes.io/instance: mysql-restore
+    app.kubernetes.io/component: backup
+    app.kubernetes.io/part-of: kubequest
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: regcred
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+      containers:
+        - name: restore
+          image: ghcr.io/epitechmscpropromo2027/t-clo-901-nce-9-1-kube-4/mysql:8.0.37-debian-12-r2
+          env:
+            - name: BACKUP_FILE
+              value: app_database_AAAA-MM-JJ_HHMM.sql.gz
+            - name: DB_HOST
+              value: kubequest-app-mysql
+            - name: MYSQL_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: kubequest-mysql-secrets
+                  key: mysql-root-password
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              set -o pipefail
+              echo "Restauration de /backups/${BACKUP_FILE} vers ${DB_HOST}"
+              gzip -t "/backups/${BACKUP_FILE}"
+              gunzip -c "/backups/${BACKUP_FILE}" | mysql -h "${DB_HOST}" -u root
+              echo "Restauration terminée"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: backups
+              mountPath: /backups
+              readOnly: true
+      volumes:
+        - name: backups
+          persistentVolumeClaim:
+            claimName: mysql-backups

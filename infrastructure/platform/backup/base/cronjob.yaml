@@ -1,0 +1,94 @@
+# Sauvegarde quotidienne de la base MySQL de l'app vers l'EFS.
+# Besoin réel : le PV MySQL protège contre la perte d'un pod ou d'un node, pas contre une erreur
+# (table supprimée, migration ratée). Un dump daté permet de revenir à l'état d'un jour précis.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-backup
+  labels: &labels
+    app.kubernetes.io/name: mysql-backup
+    app.kubernetes.io/instance: mysql-backup
+    app.kubernetes.io/component: backup
+    app.kubernetes.io/part-of: kubequest
+spec:
+  # Les VM AWS sont éteintes chaque soir à 21h : la sauvegarde tourne à 13h (heure de Paris).
+  schedule: "0 13 * * *"
+  timeZone: Europe/Paris
+  # Si le cluster démarre après 13h, la sauvegarde manquée est lancée dans les 6 h qui suivent
+  startingDeadlineSeconds: 21600
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels: *labels
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels: *labels
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+          containers:
+            - name: mysqldump
+              # Même image que MySQL (mysqldump de la même version), copiée dans notre GHCR (policy 03)
+              image: ghcr.io/epitechmscpropromo2027/t-clo-901-nce-9-1-kube-4/mysql:8.0.37-debian-12-r2
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: DB_HOST
+                  value: kubequest-app-mysql
+                - name: DB_NAME
+                  value: app_database
+                - name: KEEP_DAYS
+                  value: "7"
+                # mysqldump lit le mot de passe dans MYSQL_PWD : il n'apparaît pas dans la liste des processus
+                - name: MYSQL_PWD
+                  valueFrom:
+                    secretKeyRef:
+                      name: kubequest-mysql-secrets
+                      key: mysql-root-password
+              command: ["/bin/bash", "-ec"]
+              args:
+                - |
+                  set -o pipefail
+                  STAMP=$(date +%Y-%m-%d_%H%M)
+                  FILE="/backups/${DB_NAME}_${STAMP}.sql.gz"
+                  echo "Sauvegarde de ${DB_NAME} depuis ${DB_HOST} -> ${FILE}"
+                  mysqldump -h "${DB_HOST}" -u root --single-transaction --routines --triggers \
+                    --databases "${DB_NAME}" | gzip > "${FILE}.tmp"
+                  gzip -t "${FILE}.tmp"
+                  mv "${FILE}.tmp" "${FILE}"
+                  echo "OK : $(stat -c %s "${FILE}") octets"
+                  echo "Rotation : suppression des sauvegardes de plus de ${KEEP_DAYS} jours"
+                  find /backups -name "${DB_NAME}_*.sql.gz" -mtime +"${KEEP_DAYS}" -print -delete
+                  find /backups -name "*.tmp" -mmin +60 -delete
+                  echo "Sauvegardes présentes :"
+                  ls -lh /backups
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: mysql-backups
+            - name: tmp
+              emptyDir: {}

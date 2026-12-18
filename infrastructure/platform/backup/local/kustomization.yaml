@@ -1,0 +1,8 @@
+# Cluster local : image Bitnami publique (pas de GHCR ni de regcred sur un PC).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+images:
+  - name: ghcr.io/epitechmscpropromo2027/t-clo-901-nce-9-1-kube-4/mysql
+    newName: docker.io/bitnamilegacy/mysql
