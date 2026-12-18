@@ -1,0 +1,46 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: logging
+  namespace: argocd
+
+spec:
+  project: default
+
+  # Loki (stockage des logs) + Alloy (collecte) + datasource Grafana, valeurs lues dans ce repo
+  sources:
+    - repoURL: https://grafana.github.io/helm-charts
+      chart: loki
+      targetRevision: 7.7.0
+      helm:
+        releaseName: loki
+        valueFiles:
+          - $repo/infrastructure/platform/logging/loki-values.yaml
+
+    - repoURL: https://grafana.github.io/helm-charts
+      chart: alloy
+      targetRevision: 1.17.0
+      helm:
+        releaseName: alloy
+        valueFiles:
+          - $repo/infrastructure/platform/logging/alloy-values.yaml
+
+    - repoURL: https://github.com/luizanbrg/kubequest.git
+      targetRevision: dev
+      ref: repo
+
+    - repoURL: https://github.com/luizanbrg/kubequest.git
+      targetRevision: dev
+      path: infrastructure/platform/logging
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

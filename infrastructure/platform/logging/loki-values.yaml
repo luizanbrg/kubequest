@@ -1,0 +1,94 @@
+# Loki (chart officiel grafana/loki) en mode SingleBinary : un seul pod, le plus léger possible.
+# Images multi-arch (amd64 + arm64).
+deploymentMode: SingleBinary
+
+loki:
+  # Une seule équipe : pas de multi-tenant (bonus possible : kube-rbac-proxy)
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  limits_config:
+    # 3 jours de logs : peu de disque, et les VM s'éteignent chaque nuit
+    retention_period: 72h
+    ingestion_rate_mb: 4
+    ingestion_burst_size_mb: 8
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+  pattern_ingester:
+    enabled: false
+  ruler:
+    enabled: false
+
+singleBinary:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  # Pas de volume EFS : Loki sur NFS est déconseillé. Les logs sont perdus si le pod redémarre,
+  # acceptable pour 72 h de rétention sur un cluster de démonstration.
+  persistence:
+    enabled: false
+  extraVolumes:
+    - name: data
+      emptyDir:
+        sizeLimit: 2Gi
+  extraVolumeMounts:
+    - name: data
+      mountPath: /var/loki
+
+# Les composants des autres modes sont désactivés
+backend:
+  replicas: 0
+read:
+  replicas: 0
+write:
+  replicas: 0
+ingester:
+  replicas: 0
+querier:
+  replicas: 0
+queryFrontend:
+  replicas: 0
+queryScheduler:
+  replicas: 0
+distributor:
+  replicas: 0
+compactor:
+  replicas: 0
+indexGateway:
+  replicas: 0
+bloomCompactor:
+  replicas: 0
+bloomGateway:
+  replicas: 0
+
+# Caches memcached : trop gourmands pour nos nodes à 4 Go
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+
+gateway:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+minio:
+  enabled: false
