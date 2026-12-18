@@ -33,7 +33,8 @@
 
 | Commande | À quoi elle sert |
 |---|---|
-| `helm dependency update` | Télécharge le chart MySQL (dépendance) et met à jour `Chart.lock` |
+| `helm dependency update` | Télécharge le chart MySQL et met à jour `Chart.lock`. Utile seulement pour changer de version : le chart est déjà dans Git |
+| `kubectl kustomize --enable-helm application/gitops/overlays/local` | (depuis la racine du dépôt) Affiche ce qu'ArgoCD va déployer, sans rien déployer |
 | `helm lint .` | Vérifie que le chart est bien écrit, sans rien déployer |
 | `helm template kubequest-app . -n kubequest-app` | Affiche les fichiers Kubernetes que Helm **va** générer, sans rien déployer |
 | `helm upgrade --install kubequest-app . -n kubequest-app` | Installe le chart, ou le met à jour s'il est déjà installé |
@@ -134,7 +135,7 @@ Ensuite, réinstaller avec les commandes de [application.md](application.md#comm
 
 ## 7. Secrets
 
-Les valeurs sont générées au moment de la commande : **jamais écrites dans un fichier ni dans Git**.
+Les valeurs sont générées au moment de la commande : **jamais écrites en clair dans un fichier ni dans Git**.
 
 | Commande | À quoi elle sert |
 |---|---|
@@ -142,6 +143,8 @@ Les valeurs sont générées au moment de la commande : **jamais écrites dans u
 | `openssl rand -base64 24` | Génère un mot de passe aléatoire |
 | `kubectl -n kubequest-app get secret <nom> -o jsonpath='{.data.<CLÉ>}' \| base64 -d` | Lit **une** valeur d'un Secret (à éviter : elle s'affiche à l'écran) |
 | `unset <VARIABLE>` | Efface une variable du shell après usage |
+| `./seal-secrets.sh <certificat.pem> <overlay>` | (depuis `application/gitops`) Crée les secrets **chiffrés** d'un cluster, à commiter. Voir [application.md](application.md#secrets-chiffrés-sealedsecrets) |
+| `kubectl -n kubequest-app get sealedsecrets` | Liste les secrets chiffrés présents dans le cluster |
 
 ## 8. Tester l'application
 

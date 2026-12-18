@@ -19,6 +19,7 @@
    - [Bonnes pratiques du Deployment](#bonnes-pratiques-du-deployment)
    - [Mise à jour progressive (RollingUpdate)](#mise-à-jour-progressive-rollingupdate)
    - [Tests réalisés](#tests-réalisés-k3d)
+   - [Déploiement GitOps (ArgoCD)](#déploiement-gitops-argocd)
 8. [Dépannage](#8-dépannage)
    - [Les 5 commandes de diagnostic](#les-5-commandes-de-diagnostic)
    - [Problèmes fréquents](#problèmes-fréquents)
@@ -158,15 +159,16 @@ Le Service MySQL s'appelle `<release>-mysql` : `DB_HOST` est calculé dans la Co
 | `kubequest-mysql-secrets` | `mysql-password`, `mysql-root-password`, `mysql-replication-password` | MySQL (`auth.existingSecret`) |
 
 `mysql-password` doit être **identique** à `DB_PASSWORD`, et `auth.username` (values.yaml) à `DB_USERNAME`.
-Créés à la main en local ; SealedSecret sur le vrai cluster.
+- **Test avec Helm seul** : Secrets créés à la main (commandes ci-dessous).
+- **Déploiement GitOps** : mots de passe **chiffrés** dans Git, voir [Secrets chiffrés (SealedSecrets)](#secrets-chiffrés-sealedsecrets).
 
 ### Commandes
 
 Depuis `application/helm/kubequest-app`, après avoir vérifié `kubectl config current-context` :
 
 ```bash
-# 1. Télécharger le chart MySQL (crée Chart.lock, à commiter ; charts/ est ignoré)
-helm dependency update
+# 1. Le chart MySQL est déjà dans Git (charts/mysql-10.2.4.tgz).
+#    Seulement pour changer sa version : helm dependency update, puis commiter Chart.lock et charts/
 
 # 2. Secrets (namespace kubequest-app)
 kubectl create namespace kubequest-app
@@ -307,6 +309,50 @@ reçoit jamais de trafic, et l'ancienne version reste en service jusqu'au retour
 La policy 03 (images GHCR uniquement) n'est pas encore appliquée en local : les images de l'app
 et de MySQL seront poussées dans le registry au passage sur AWS.
 
+### Déploiement GitOps (ArgoCD)
+
+Git décrit ce qu'on veut ; ArgoCD fait en sorte que le cluster y ressemble.
+
+```
+application/gitops/
+├── base/                 commun à tous les clusters : namespace, chart à utiliser, nombre de pods, version
+├── overlays/local/       cluster de test : base + secrets chiffrés pour ce cluster
+├── overlays/aws/         cluster AWS : base (stockage EFS, HTTPS et secrets à ajouter)
+└── seal-secrets.sh       crée les secrets chiffrés d'un cluster
+```
+
+| Question | Réponse |
+|---|---|
+| Que doit lire ArgoCD ? | `application/gitops/overlays/local` (ou `aws`), namespace `kubequest-app` |
+| Le chart est-il recopié ? | Non : Kustomize réutilise `application/helm/kubequest-app` (`helmCharts`, option `--enable-helm`) |
+| Comment livrer une nouvelle version ? | Changer `image.tag` dans `base/values.yaml`, puis commit et merge |
+| Pourquoi le chart MySQL est-il dans Git ? | Kustomize ne télécharge pas les dépendances d'un chart : sans `charts/mysql-10.2.4.tgz`, le rendu échoue. Ce fichier est public et ne contient aucun mot de passe |
+
+Voir ce qui sera déployé, sans toucher au cluster (depuis la racine du dépôt) :
+
+```bash
+kubectl kustomize --enable-helm application/gitops/overlays/local
+```
+
+État : rendu vérifié ; déploiement par ArgoCD **pas encore testé**.
+
+#### Secrets chiffrés (SealedSecrets)
+
+Un SealedSecret est un coffre fermé : tout le monde peut le fermer avec le **certificat public** du cluster,
+seul ce cluster peut l'ouvrir avec sa **clé privée**. Le coffre peut donc aller dans Git.
+
+```bash
+cd application/gitops
+./seal-secrets.sh ../../infrastructure/gitops/sealed-secrets/certificates/local-public.pem local
+```
+
+Le script génère des mots de passe aléatoires, les chiffre et écrit `sealed-app-secrets.yaml` et
+`sealed-mysql-secrets.yaml` dans l'overlay. Rien n'est écrit en clair, ni affiché.
+
+- **Un cluster = ses propres secrets** : ceux de `local` ne s'ouvrent pas sur AWS. Relancer le script avec le certificat d'AWS et `aws`, puis ajouter les 2 fichiers dans `overlays/aws/kustomization.yaml`.
+- **Ne pas renommer** le Secret ni changer son namespace : le coffre ne s'ouvrirait plus.
+- ⚠️ **Ne pas régénérer** les secrets d'un cluster qui a déjà une base : MySQL garde le mot de passe enregistré à la création de son volume.
+
 ## 8. Dépannage
 
 ### Les 5 commandes de diagnostic
@@ -353,7 +399,8 @@ Lire un `STATUS` :
 | ✅ `rollout status` : `exceeded its progress deadline` / un nouveau pod reste en `0/1` | La nouvelle version n'est jamais prête (readiness en échec) : la mise à jour est bloquée, l'ancienne version sert toujours | `describe pod` du nouveau pod (section Events) pour voir pourquoi ; corriger, ou revenir en arrière : `helm history` puis `helm rollback kubequest-app <révision> -n kubequest-app` |
 | ✅ `kubectl logs -f` : `failed to create fsnotify watcher: too many open files` | Limite Linux `inotify` atteinte sur le poste (WSL / k3d) ; le pod, lui, fonctionne | Sans suivi en direct : `kubectl logs <pod> --tail=20`. Durable : `sudo sysctl fs.inotify.max_user_instances=512` (et l'ajouter dans `/etc/sysctl.d/`) |
 | ✅ La ConfigMap a changé mais l'app garde les anciennes valeurs | Les variables d'environnement ne sont lues qu'au démarrage du pod | Automatique grâce à l'annotation `checksum/config` ; sinon `kubectl -n kubequest-app rollout restart deployment kubequest-app` |
-| ✅ `helm lint` : `chart directory is missing these dependencies: mysql` | Le chart MySQL n'a pas été téléchargé (`charts/` n'est pas dans Git) | `helm dependency update` dans `application/helm/kubequest-app` |
+| ✅ `helm lint` : `chart directory is missing these dependencies: mysql` | Le fichier `charts/mysql-10.2.4.tgz` est absent | Le récupérer depuis Git, ou `helm dependency update` dans `application/helm/kubequest-app` |
+| Pod en `CreateContainerConfigError` : `secret "kubequest-app-secrets" not found` | Le SealedSecret n'a pas été ouvert (controller absent, ou chiffré pour un autre cluster) | `kubectl -n kubequest-app describe sealedsecret kubequest-app-secrets` (section Events) ; si besoin, rechiffrer avec le certificat de ce cluster |
 | `ImagePullBackOff` sur l'app | Image introuvable dans le cluster (local) ou Secret `regcred` absent (registry privé) | En local : importer l'image dans k3d (`k3d image import kubequest-app:<tag> -c <cluster>`). Sur AWS : vérifier `imagePullSecrets` et le Secret `regcred` |
 | ✅ `kubectl` : `connection refused` | Le cluster local est arrêté, ou le mauvais contexte est sélectionné | `kubectl config current-context`, puis `k3d cluster start <cluster>` |
 
@@ -367,4 +414,5 @@ Lire un `STATUS` :
 - [x] Anti-affinité : replicas sur des nodes différents
 - [x] Stratégie RollingUpdate (mise à jour sans coupure, version défaillante bloquée)
 - [x] Migrations via un Job (au lieu de `kubectl exec`)
-- [ ] Déploiement GitOps (ArgoCD)
+- [x] Manifests GitOps (Kustomize) et secrets chiffrés pour le cluster local
+- [ ] Déploiement par ArgoCD

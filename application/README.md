@@ -8,7 +8,7 @@ Partie "application" du projet : migration d'une app docker-compose vers Kuberne
 |---|---|
 | `src/` | App fournie (Laravel + MySQL), Dockerfile et docker-compose d'origine |
 | `helm/kubequest-app/` | Chart Helm de l'app |
-| `../infrastructure/gitops/` | Manifests lus par ArgoCD (en cours) |
+| `gitops/` | Manifests de l'app lus par ArgoCD (Kustomize) et secrets chiffrés |
 
 ## Lancer l'app en local (docker-compose)
 
@@ -20,4 +20,5 @@ Depuis la racine du dépôt :
 
 ## Sécurité
 
-Aucun secret n'est commité : les valeurs sensibles sont dans `.env` (ignoré par Git).
+Aucun secret n'est commité en clair : en local, les valeurs sensibles sont dans `.env` (ignoré par Git) ;
+pour Kubernetes, elles sont chiffrées (SealedSecrets).
