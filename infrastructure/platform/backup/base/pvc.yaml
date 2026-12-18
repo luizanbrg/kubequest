@@ -1,0 +1,17 @@
+# Volume des sauvegardes : lié au PV efs-mysql-backups (infrastructure/platform/storage).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-backups
+  labels:
+    app.kubernetes.io/name: mysql-backup
+    app.kubernetes.io/instance: mysql-backup
+    app.kubernetes.io/part-of: kubequest
+spec:
+  storageClassName: efs
+  volumeName: efs-mysql-backups
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 5Gi
