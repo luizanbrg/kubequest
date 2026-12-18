@@ -1,0 +1,65 @@
+# Alertes propres au projet, en plus des règles par défaut du chart (nodes, pods, PVC, ...).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kubequest-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: kubequest-alerts
+    app.kubernetes.io/instance: kubequest-alerts
+    app.kubernetes.io/part-of: kubequest
+spec:
+  groups:
+    - name: kubequest-app
+      rules:
+        - alert: KubequestAppDown
+          expr: kube_deployment_status_replicas_available{namespace="kubequest-app", deployment="kubequest-app"} < 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "L'application KubeQuest n'a plus aucun pod prêt"
+            description: "Aucun replica de kubequest-app ne passe la readinessProbe depuis 2 minutes."
+        - alert: KubequestAppDegraded
+          expr: |
+            kube_deployment_status_replicas_available{namespace="kubequest-app", deployment="kubequest-app"}
+              < kube_deployment_spec_replicas{namespace="kubequest-app", deployment="kubequest-app"}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "L'application KubeQuest tourne avec moins de replicas que prévu"
+            description: "{{ $value }} replica(s) prêt(s) depuis 10 minutes : redondance réduite (node tombé, rollout bloqué ?)."
+        - alert: KubequestMysqlDown
+          expr: kube_statefulset_status_replicas_ready{namespace="kubequest-app", statefulset="kubequest-app-mysql"} < 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "La base MySQL de KubeQuest est indisponible"
+            description: "Le pod kubequest-app-mysql-0 n'est pas prêt depuis 2 minutes."
+        - alert: KubequestPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="kubequest-app"}[15m]) > 3
+          labels:
+            severity: warning
+          annotations:
+            summary: "Un conteneur de KubeQuest redémarre en boucle"
+            description: "{{ $labels.pod }}/{{ $labels.container }} a redémarré plus de 3 fois en 15 minutes."
+    - name: kubequest-backup
+      rules:
+        - alert: KubequestBackupFailed
+          expr: kube_job_status_failed{namespace="kubequest-app", job_name=~"mysql-backup-.*"} > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Une sauvegarde MySQL a échoué"
+            description: "Le Job {{ $labels.job_name }} a échoué : voir kubectl logs -n kubequest-app job/{{ $labels.job_name }}."
+        - alert: KubequestBackupTooOld
+          # Le cluster est éteint la nuit : 26 h laisse passer un démarrage tardif le lendemain
+          expr: time() - kube_cronjob_status_last_successful_time{namespace="kubequest-app", cronjob="mysql-backup"} > 26 * 3600
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Aucune sauvegarde MySQL réussie depuis plus de 26 h"
+            description: "Le CronJob mysql-backup n'a pas réussi depuis {{ $value | humanizeDuration }}."
