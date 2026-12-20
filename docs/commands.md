@@ -144,6 +144,7 @@ Les valeurs sont générées au moment de la commande : **jamais écrites en cla
 | `kubectl -n kubequest-app get secret <nom> -o jsonpath='{.data.<CLÉ>}' \| base64 -d` | Lit **une** valeur d'un Secret (à éviter : elle s'affiche à l'écran) |
 | `unset <VARIABLE>` | Efface une variable du shell après usage |
 | `./seal-secrets.sh <certificat.pem> <overlay>` | (depuis `application/gitops`) Crée les secrets **chiffrés** d'un cluster, à commiter. Voir [application.md](application.md#secrets-chiffrés-sealedsecrets) |
+| `./seal-regcred.sh <certificat.pem> <overlay>` | (depuis `application/gitops`) Chiffre le token en lecture seule qui permet au cluster de télécharger nos images. Voir [application.md](application.md#images-dans-le-registry-privé-ghcr) |
 | `kubectl -n kubequest-app get sealedsecrets` | Liste les secrets chiffrés présents dans le cluster |
 
 ## 8. Tester l'application

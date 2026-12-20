@@ -6,3 +6,4 @@ resources:
   - ../../base
   - sealed-app-secrets.yaml
   - sealed-mysql-secrets.yaml
+  - sealed-regcred.yaml

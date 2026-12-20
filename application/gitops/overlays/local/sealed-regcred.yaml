@@ -1,0 +1,14 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: regcred
+  namespace: kubequest-app
+spec:
+  encryptedData:
+    .dockerconfigjson: AgAzX/NBJlBzFD1pFEuHcRD+981lghtofL8/j4LRCGaudV+nUkmkn0ASNNrkQsEGAcbbpiPMk7cZE+jzW/7GSGyrJd2geXM3UeE8gJyWIX6uXqeKp1wd8scisewqKqNymvOHcOke08ZNy5obtZ0utlJWAHT4CoaF7ViRBrm1BNeBLTa8c8E2NTFmMoFYADlZPwWEMQWch/Mrfa84lg3q2cScHJ6lxa02tjE138dfOSkHfZdLkjZ8XdtNRKU2ftj5999FhJD4WkC7TI6n4CSCbzfkLaRalZPB+r/okLB49XvLi5fGOFtvx6mneV8DI/rhsGlAPjjSCydFZYeWaI+5p5rEtIOy1Grl+XofweDTsL7x1LJPyrLi1owAje3phOv099ZwAu24yd6qWXis4GfyMCCd1p15cUPmqdypr0NeYtKvFvbbfXNDlD7BY+24rhhqVb+f4xl9QS2zpSQ3SLGUGEYY198N07o97e52MBCBfr3LIIY6Z9OXb+XcvFjas6AF1od2xDuzh2gv1Cj0UdB4vJL39qqMocj+rT/pYfwqqAiCj/FCKuO/LXc2t2iz0xgFbIn7Nrtp1IA4AL0d5UYIGm8rfvfvzOZ0YhdizjGgiYSTh9kNvQzC1ymevZmQVzm0KFg0/sjGsbMbiWdH+2pA8vgkYM4cVJ9PrXnyVZXVDgNaFuG1+wiVVg87nDrql0JrXYuUAxiLUEupypTD+5KNttYaJsiJqxBAYDFiLApfFLVQnmj0hhOnTsTZnBNimZWXq5SXBolDGlMHKEmiihYM9SEG0ehyGcMJ5aNc14cI92PEHuB/lLguSOdluPCUG/ATKTw7jxNQxQ==
+  template:
+    metadata:
+      name: regcred
+      namespace: kubequest-app
+    type: kubernetes.io/dockerconfigjson

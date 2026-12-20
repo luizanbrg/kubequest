@@ -306,8 +306,8 @@ reçoit jamais de trafic, et l'ancienne version reste en service jusqu'au retour
 | Installation de zéro (base vide), sans `kubectl exec` | `helm uninstall`, suppression du PVC MySQL, puis `helm upgrade --install` | Job `Complete 1/1` en 30 s : il attend MySQL, puis crée les 5 tables ; app `1/1`, `helm test` réussi ✅ |
 | Nouvelle mise à jour | `helm upgrade kubequest-app . -n kubequest-app` | Job relancé : `Nothing to migrate.` ✅ |
 
-La policy 03 (images GHCR uniquement) n'est pas encore appliquée en local : les images de l'app
-et de MySQL seront poussées dans le registry au passage sur AWS.
+La policy 03 (images GHCR uniquement) n'est pas appliquée sur k3d, où l'on utilise l'image construite sur le poste.
+Le déploiement GitOps, lui, utilise les images du registry privé (voir [Images dans le registry privé](#images-dans-le-registry-privé-ghcr)).
 
 ### Déploiement GitOps (ArgoCD)
 
@@ -318,7 +318,8 @@ application/gitops/
 ├── base/                 commun à tous les clusters : namespace, chart à utiliser, nombre de pods, version
 ├── overlays/local/       cluster de test : base + secrets chiffrés pour ce cluster
 ├── overlays/aws/         cluster AWS : base (stockage EFS, HTTPS et secrets à ajouter)
-└── seal-secrets.sh       crée les secrets chiffrés d'un cluster
+├── seal-secrets.sh       crée les secrets chiffrés d'un cluster
+└── seal-regcred.sh       chiffre le token qui permet au cluster de télécharger nos images
 ```
 
 | Question | Réponse |
@@ -334,7 +335,8 @@ Voir ce qui sera déployé, sans toucher au cluster (depuis la racine du dépôt
 kubectl kustomize --enable-helm application/gitops/overlays/local
 ```
 
-État : rendu vérifié ; déploiement par ArgoCD **pas encore testé**.
+État : ArgoCD lit le dossier et les secrets de l'app et de MySQL sont déchiffrés ; démarrage de l'app
+avec les images du registry **pas encore testé**.
 
 #### Secrets chiffrés (SealedSecrets)
 
@@ -352,6 +354,40 @@ Le script génère des mots de passe aléatoires, les chiffre et écrit `sealed-
 - **Un cluster = ses propres secrets** : ceux de `local` ne s'ouvrent pas sur AWS. Relancer le script avec le certificat d'AWS et `aws`, puis ajouter les 2 fichiers dans `overlays/aws/kustomization.yaml`.
 - **Ne pas renommer** le Secret ni changer son namespace : le coffre ne s'ouvrirait plus.
 - ⚠️ **Ne pas régénérer** les secrets d'un cluster qui a déjà une base : MySQL garde le mot de passe enregistré à la création de son volume.
+
+#### Images dans le registry privé (GHCR)
+
+Le cluster ne peut pas utiliser les images d'un poste : il les télécharge depuis GHCR. Elles existent en `amd64`
+(nos postes) et en `arm64` (nœuds AWS Graviton), sous le même nom.
+
+| Image | Adresse |
+|---|---|
+| App | `ghcr.io/epitechmscpropromo2027/t-clo-901-nce-9-1-kube-4/kubequest-app:0.1.0` |
+| MySQL | `ghcr.io/epitechmscpropromo2027/t-clo-901-nce-9-1-kube-4/mysql:8.0.37-debian-12-r2` (copie de l'image Bitnami) |
+
+Publier une nouvelle version (depuis la racine du dépôt, après `docker login ghcr.io`) :
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t ghcr.io/epitechmscpropromo2027/t-clo-901-nce-9-1-kube-4/kubequest-app:<tag> \
+  --push application/src
+```
+
+Puis changer `image.tag` dans `application/gitops/base/values.yaml`. Ne jamais réutiliser un tag déjà publié.
+
+Construire pour ARM depuis un poste `amd64` demande `docker-buildx` et `qemu-user-binfmt` (Ubuntu 26.04).
+
+Le registry est privé : le cluster s'y connecte avec le Secret `regcred`, un token GitHub en **lecture seule**
+(`read:packages`), chiffré comme les autres secrets :
+
+```bash
+cd application/gitops
+./seal-regcred.sh ../../infrastructure/gitops/sealed-secrets/certificates/local-public.pem local
+```
+
+⚠️ Ce token **expire** : sans renouvellement, un nœud qui n'a pas encore l'image ne peut plus la télécharger. Créer un nouveau token, relancer le script, puis commit et merge.
+
+Droits des tokens et copie d'une image publique : [documentation du registry](../infrastructure/platform/registry/README.md).
 
 ## 8. Dépannage
 
@@ -401,13 +437,13 @@ Lire un `STATUS` :
 | ✅ La ConfigMap a changé mais l'app garde les anciennes valeurs | Les variables d'environnement ne sont lues qu'au démarrage du pod | Automatique grâce à l'annotation `checksum/config` ; sinon `kubectl -n kubequest-app rollout restart deployment kubequest-app` |
 | ✅ `helm lint` : `chart directory is missing these dependencies: mysql` | Le fichier `charts/mysql-10.2.4.tgz` est absent | Le récupérer depuis Git, ou `helm dependency update` dans `application/helm/kubequest-app` |
 | Pod en `CreateContainerConfigError` : `secret "kubequest-app-secrets" not found` | Le SealedSecret n'a pas été ouvert (controller absent, ou chiffré pour un autre cluster) | `kubectl -n kubequest-app describe sealedsecret kubequest-app-secrets` (section Events) ; si besoin, rechiffrer avec le certificat de ce cluster |
-| `ImagePullBackOff` sur l'app | Image introuvable dans le cluster (local) ou Secret `regcred` absent (registry privé) | En local : importer l'image dans k3d (`k3d image import kubequest-app:<tag> -c <cluster>`). Sur AWS : vérifier `imagePullSecrets` et le Secret `regcred` |
+| `ImagePullBackOff` sur l'app | Image introuvable dans le cluster (local) ou Secret `regcred` absent, ou token expiré (registry privé) | En local : importer l'image dans k3d (`k3d image import kubequest-app:<tag> -c <cluster>`). Avec GHCR : vérifier `imagePullSecrets` et le Secret `regcred` ; token expiré → relancer `seal-regcred.sh` |
 | ✅ `kubectl` : `connection refused` | Le cluster local est arrêté, ou le mauvais contexte est sélectionné | `kubectl config current-context`, puis `k3d cluster start <cluster>` |
 
 ## 9. À venir
 
 - [x] Cluster local de test (k3d)
-- [ ] Image dans le registry privé
+- [x] Images de l'app et de MySQL dans le registry privé (amd64 + arm64)
 - [x] Chart Helm de l'application
 - [x] Base MySQL via chart officiel
 - [x] Deployment : replicas, probes, resources, labels, non-root
