@@ -3,5 +3,19 @@
 # To release a new version: change the tag here, commit, merge.
 replicaCount: 2
 
+# Images come from our private registry (required by policy 03-allowed-images)
 image:
+  repository: ghcr.io/epitechmscpropromo2027/t-clo-901-nce-9-1-kube-4/kubequest-app
   tag: "0.1.0"
+
+# Read-only access to the registry (sealed-regcred.yaml in the overlay)
+imagePullSecrets:
+  - name: regcred
+
+mysql:
+  image:
+    registry: ghcr.io
+    repository: epitechmscpropromo2027/t-clo-901-nce-9-1-kube-4/mysql
+    tag: 8.0.37-debian-12-r2
+    pullSecrets:
+      - regcred
