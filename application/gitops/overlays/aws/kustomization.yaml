@@ -1,7 +1,23 @@
-# AWS cluster.
-# TODO: EFS StorageClass for MySQL, HTTPS Ingress, secrets sealed with the AWS certificate.
+# AWS cluster: common part + EFS storage for MySQL + encrypted secrets.
+# The secrets are the same as the local cluster: the AWS Sealed Secrets
+# controller uses the same key. With a new key, seal them again for "aws".
+# TODO: HTTPS Ingress.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 resources:
   - ../../base
+  - sealed-app-secrets.yaml
+  - sealed-mysql-secrets.yaml
+  - sealed-regcred.yaml
+
+patches:
+  # MySQL data on the shared EFS (PersistentVolume "efs-mysql", 2Gi,
+  # see infrastructure/platform/storage)
+  - target:
+      kind: StatefulSet
+      name: kubequest-app-mysql
+    patch: |-
+      - op: add
+        path: /spec/volumeClaimTemplates/0/spec/storageClassName
+        value: efs
