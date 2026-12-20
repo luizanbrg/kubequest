@@ -317,7 +317,7 @@ Git décrit ce qu'on veut ; ArgoCD fait en sorte que le cluster y ressemble.
 application/gitops/
 ├── base/                 commun à tous les clusters : namespace, chart à utiliser, nombre de pods, version
 ├── overlays/local/       cluster de test : base + secrets chiffrés pour ce cluster
-├── overlays/aws/         cluster AWS : base (stockage EFS, HTTPS et secrets à ajouter)
+├── overlays/aws/         cluster AWS : base + secrets chiffrés + MySQL sur l'EFS (HTTPS à ajouter)
 ├── seal-secrets.sh       crée les secrets chiffrés d'un cluster
 └── seal-regcred.sh       chiffre le token qui permet au cluster de télécharger nos images
 ```
@@ -335,6 +335,10 @@ Voir ce qui sera déployé, sans toucher au cluster (depuis la racine du dépôt
 kubectl kustomize --enable-helm application/gitops/overlays/local
 ```
 
+Sur AWS, MySQL range ses données sur l'EFS partagé : l'overlay ajoute `storageClassName: efs` au volume de MySQL
+(retouche du rendu du chart, `patches` dans `overlays/aws/kustomization.yaml`). Le volume `efs-mysql` (2Gi) est
+décrit dans [la documentation du stockage](../infrastructure/platform/storage/README.md).
+
 État : ArgoCD lit le dossier et les secrets de l'app et de MySQL sont déchiffrés ; démarrage de l'app
 avec les images du registry **pas encore testé**.
 
@@ -351,7 +355,9 @@ cd application/gitops
 Le script génère des mots de passe aléatoires, les chiffre et écrit `sealed-app-secrets.yaml` et
 `sealed-mysql-secrets.yaml` dans l'overlay. Rien n'est écrit en clair, ni affiché.
 
-- **Un cluster = ses propres secrets** : ceux de `local` ne s'ouvrent pas sur AWS. Relancer le script avec le certificat d'AWS et `aws`, puis ajouter les 2 fichiers dans `overlays/aws/kustomization.yaml`.
+- **Un coffre ne s'ouvre qu'avec la clé qui l'a fermé.** Le cluster AWS reprend la clé sauvegardée du cluster local :
+  `overlays/aws/` contient donc une **copie** des 3 fichiers de `overlays/local/`.
+  Si AWS a un jour sa propre clé : relancer `seal-secrets.sh` et `seal-regcred.sh` avec le certificat d'AWS et `aws`.
 - **Ne pas renommer** le Secret ni changer son namespace : le coffre ne s'ouvrirait plus.
 - ⚠️ **Ne pas régénérer** les secrets d'un cluster qui a déjà une base : MySQL garde le mot de passe enregistré à la création de son volume.
 
